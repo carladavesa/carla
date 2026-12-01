@@ -65,13 +65,12 @@ COMPILATION_PIPELINES = {
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.INTEGER_FLUENTS_BASIC_REMOVING, {"representation": "object"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
-        CompilationKind.CONDITIONAL_EFFECTS_REMOVING
     ],
     "I2": [ # binary encoding, classical output
         CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.INTEGER_FLUENTS_BASIC_REMOVING, {"representation": "binary"}),
-        CompilationKind.CONDITIONAL_EFFECTS_REMOVING,
+        #CompilationKind.CONDITIONAL_EFFECTS_REMOVING,
         # CompilationKind.USERTYPE_FLUENTS_REMOVING,
     ],
 
@@ -170,6 +169,16 @@ COMPILATION_PIPELINES = {
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "integer"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
         CompilationKind.BOUNDED_TYPES_REMOVING,
+    ],
+    "S7": [ # Sets -> integer cardinality, classical planner
+        (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "integer"}),
+        (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "object"}),
+        CompilationKind.USERTYPE_FLUENTS_REMOVING,
+    ],
+    "S8": [ # Sets -> integer cardinality, classical planner
+        (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "integer"}),
+        (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "binary"}),
+        CompilationKind.USERTYPE_FLUENTS_REMOVING,
     ],
     "S2": [ # Sets -> Count cardinality -> DNF, classical output
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "count"}),
@@ -418,10 +427,9 @@ def solve_problem(
     start_time = time.time()
 
     signal.signal(signal.SIGALRM, _timeout_handler)
-    # PDDLAnytimePlanner already enforces the timeout. An outer SIGALRM can interrupt that stream before
-    # the plans collected so far are processed, incorrectly reporting a timeout as unsolved.
+    # UP cannot enforce it while it waits for the rest of a line that the planner has not finished printing, so a slightly later SIGALRM stops the run in that case.
     if mode == "anytime":
-        signal.alarm(0)
+        signal.alarm(timeout + 5 if timeout > 0 else 0)
     else:
         signal.alarm(timeout)
 
@@ -661,9 +669,6 @@ def main(argv: Optional[list[str]] = None) -> None:
             os.path.isfile(args.instance) and os.access(args.instance, os.R_OK):
         reader = PDDLReader()
         problem = reader.parse_problem(args.domain, args.instance)
-        if args.compilation == "none" and args.solving == "fast-downward" and args.mode == "optimal":
-            args.compilation = "CE"
-        #solve_with_fd_direct(args.domain, args.instance, timeout=args.timeout)
     else:
         dom = DOMAINS.get(args.domain)
         if dom is None:
@@ -672,6 +677,15 @@ def main(argv: Optional[list[str]] = None) -> None:
                 f"Available: {sorted(DOMAINS.keys())}"
             )
         problem = dom.build_problem(instance=args.instance)
+
+    # Fast Downward in Optimal mode (LM-cut) does not support conditional effects
+    if args.solving == "fast-downward" and args.mode == "optimal":
+        if args.compilation == "none":
+            args.compilation = "CE"
+        else:
+            COMPILATION_PIPELINES[args.compilation] = (
+                COMPILATION_PIPELINES[args.compilation] + [CompilationKind.CONDITIONAL_EFFECTS_REMOVING]
+            )
 
     compile_and_solve(
         problem,

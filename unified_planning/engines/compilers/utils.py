@@ -16,6 +16,7 @@
 """This module defines different utility functions for the compilers."""
 
 import bidict
+import itertools
 from ortools.sat.python import cp_model
 
 import warnings
@@ -1156,8 +1157,9 @@ def add_cp_constraints(
         ]
         and_var = model.new_bool_var(f"and_{id(node)}")
         model.add_bool_and(*children).OnlyEnforceIf(and_var)
-        for child in children:
-            model.add_implication(and_var, child)
+        model.add_bool_or(
+            [not child if isinstance(child, (bool, int)) else child.Not() for child in children]
+        ).OnlyEnforceIf(and_var.Not())
         return and_var
 
     # -- OR --
@@ -1674,3 +1676,197 @@ def get_scalar_solution_value(solution, key):
     if val is None or isinstance(val, (frozenset, set)):
         return None
     return val
+
+# --- INCREMENTS UTILS ---
+
+
+def combine_increments(
+    em: "up.model.ExpressionManager", terms: List[Tuple[Union[int, FNode], FNode]]
+) -> List[Tuple[Union[int, FNode], FNode]]:
+    """Sum the increments (delta, condition) of one fluent in one action.
+    """
+    totals: Dict[Union[int, FNode], FNode] = {0: em.TRUE()}
+    for delta, condition in terms:
+        next_totals: Dict[Union[int, FNode], FNode] = {}
+        for total, guard in totals.items():
+            for change, branch in ((0, em.Not(condition)), (delta, condition)):
+                enabled = em.And(guard, branch).simplify()
+                if enabled.is_false():
+                    continue
+                if isinstance(total, int) and isinstance(change, int):
+                    new_total = total + change
+                else:
+                    new_total = em.Plus(total, change).simplify()
+                next_totals[new_total] = em.Or(
+                    next_totals.get(new_total, em.FALSE()), enabled
+                ).simplify()
+        totals = next_totals
+    return list(totals.items())
+
+def membership_writes(
+    em: "up.model.ExpressionManager", fluent: FNode, effects: List[Effect]
+) -> Tuple[List[FNode], List[FNode]]:
+    """
+    Return the conditions under which the effects set a Boolean fluent expression to true and to false, as two lists.
+    An effect on the same fluent with other arguments writes ``fluent`` when their arguments are equal.
+    """
+    enabled_true = []
+    enabled_false = []
+    for effect in effects:
+        if effect.fluent.fluent() != fluent.fluent():
+            continue
+        matches = em.And(
+            [em.Equals(a, b) for a, b in zip(effect.fluent.args, fluent.args)]
+        )
+        condition = em.And(effect.condition, matches).simplify()
+        if condition.is_false():
+            continue
+        enabled_true.append(em.And(condition, effect.value))
+        enabled_false.append(em.And(condition, em.Not(effect.value)))
+    return enabled_true, enabled_false
+
+def conditions_may_hold_together(
+    problem: Problem, first: FNode, second: FNode
+) -> bool:
+    """Return whether some state satisfies both conditions (True when unsure)."""
+    both = problem.environment.expression_manager.And(first, second).simplify()
+    if both.is_bool_constant():
+        return both.bool_constant_value()
+    variables: bidict.bidict = bidict.bidict()
+    model = cp_model.CpModel()
+    try:
+        var = add_cp_constraints(problem, both, variables, model, {})
+    except (NotImplementedError, UPProblemDefinitionError):
+        return True
+    if isinstance(var, (bool, int)):
+        return bool(var)
+    model.add(var == 1)
+    return solve_with_cp_sat(variables, model, []) is not None
+
+def guard_conflicting_assignments(
+    problem: Problem, action: InstantaneousAction
+) -> InstantaneousAction:
+    """Make the action not applicable when two of its effects conflict."""
+    em = problem.environment.expression_manager
+
+    def root(node: FNode) -> FNode:
+        while not node.is_fluent_exp():
+            node = node.arg(0)
+        return node
+
+    def is_set_update(effect: Effect) -> bool:
+        value = effect.value
+        return (
+            effect.fluent.type.is_set_type()
+            and (value.is_set_add() or value.is_set_remove())
+            and value.arg(0) == effect.fluent
+        )
+
+    effects = [
+        e
+        for e in action.effects
+        if not e.fluent.type.is_bool_type() and not e.fluent.type.is_derived_bool_type()
+    ]
+    guards = []
+    for e1, e2 in itertools.combinations(effects, 2):
+        if root(e1.fluent).fluent() != root(e2.fluent).fluent():
+            continue
+        assign1 = e1.is_assignment() and not is_set_update(e1)
+        assign2 = e2.is_assignment() and not is_set_update(e2)
+        if not (assign1 or assign2):
+            continue  # increments are summed, set additions and removals combine
+        if assign1 and assign2:
+            if e1.value == e2.value:
+                continue
+            if e1.value.is_constant() and e2.value.is_constant():
+                different = em.TRUE()
+            else:
+                different = em.Not(em.Equals(e1.value, e2.value))
+        else:
+            different = em.TRUE()  # an assignment with an increment or a set update
+        if e1.fluent.is_fluent_exp() and e2.fluent.is_fluent_exp():
+            if any(
+                a.is_constant() and b.is_constant() and a != b
+                for a, b in zip(e1.fluent.args, e2.fluent.args)
+            ):
+                continue
+            same_place = em.And(
+                [em.Equals(a, b) for a, b in zip(e1.fluent.args, e2.fluent.args) if a != b]
+            )
+        elif e1.fluent == e2.fluent:
+            same_place = em.TRUE()
+        else:
+            raise UPProblemDefinitionError(
+                f"Cannot check whether {e1} and {e2} in action {action.name} write "
+                "the same location."
+            )
+        if e1.forall or e2.forall:
+            raise UPProblemDefinitionError(
+                f"Cannot check whether {e1} and {e2} in action {action.name} "
+                "conflict, as one of them has a forall."
+            )
+        conflict = em.And(e1.condition, e2.condition, same_place, different).simplify()
+        if conflict.is_false() or not conditions_may_hold_together(
+            problem, em.And(e1.condition, same_place).simplify(), e2.condition
+        ):
+            continue
+        guards.append(em.Not(conflict).simplify())
+    if not guards:
+        return action
+    new_action = action.clone()
+    for guard in guards:
+        new_action.add_precondition(guard)
+    return new_action
+
+def merge_increments(
+    problem: Problem, action: InstantaneousAction
+) -> InstantaneousAction:
+    """Replace the increases and decreases of each fluent by their sum."""
+    em = problem.environment.expression_manager
+    groups: Dict[FNode, List[Effect]] = {}
+    for effect in action.effects:
+        if (effect.is_increase() or effect.is_decrease()) and not effect.forall:
+            groups.setdefault(effect.fluent, []).append(effect)
+    to_merge = {
+        fluent: effects
+        for fluent, effects in groups.items()
+        if any(
+            conditions_may_hold_together(problem, a.condition, b.condition)
+            for a, b in itertools.combinations(effects, 2)
+        )
+    }
+    if not to_merge:
+        return action
+
+    new_action = action.clone()
+    new_action.clear_effects()
+    for effect in action.effects:
+        if not any(effect is e for effects in to_merge.values() for e in effects):
+            new_action._add_effect_instance(effect)
+    if action.simulated_effect is not None:
+        new_action.set_simulated_effect(action.simulated_effect)
+
+    for fluent, effects in to_merge.items():
+        terms = []
+        for effect in effects:
+            amount = effect.value.simplify()
+            if amount.is_int_constant():
+                delta = amount.int_constant_value()
+                delta = delta if effect.is_increase() else -delta
+            else:
+                delta = amount if effect.is_increase() else em.Times(-1, amount)
+            terms.append((delta, effect.condition))
+        lower, upper = fluent.type.lower_bound, fluent.type.upper_bound
+        for total, condition in combine_increments(em, terms):
+            if total == 0:
+                continue
+            if not isinstance(total, int):
+                # The compiler checks the bounds of a total that is not a constant
+                new_action.add_increase_effect(fluent, total, condition)
+            elif lower is not None and upper is not None and abs(total) > upper - lower:
+                new_action.add_precondition(em.Not(condition).simplify())
+            elif total > 0:
+                new_action.add_increase_effect(fluent, total, condition)
+            else:
+                new_action.add_decrease_effect(fluent, -total, condition)
+    return new_action

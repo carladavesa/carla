@@ -26,11 +26,15 @@ from unified_planning.engines.compilers.utils import (
     get_fluent_exps_in_expression,
     get_params_in_expression,
     evaluate_with_solution,
+    get_fresh_name,
+    replace_action,
+    merge_increments,
+    updated_minimize_action_costs,
     remove_write_only_fluents,
     requires_csp,
     compress_solutions,
     get_scalar_solution_value,
-    check_problem_no_division,
+    check_problem_no_division, guard_conflicting_assignments,
 )
 from typing import List, Iterable, Sequence, Tuple
 from unified_planning.model.expression import ListExpression
@@ -53,11 +57,6 @@ from unified_planning.model import (
     MinimizeActionCosts,
 )
 from unified_planning.model.problem_kind_versioning import LATEST_PROBLEM_KIND_VERSION
-from unified_planning.engines.compilers.utils import (
-    get_fresh_name,
-    replace_action,
-    updated_minimize_action_costs,
-)
 from typing import Optional, OrderedDict, Union
 from functools import partial
 from unified_planning.shortcuts import (
@@ -571,6 +570,21 @@ class IntegerFluentsGeneralRemover(engines.engine.Engine, CompilerMixin):
             return allowed_values[0]
         return Or(allowed_values).simplify()
 
+    def _guarded_increase_decrease_bound(self, effect, problem, new_problem):
+        """Return the range guard of an increase/decrease, as (not C) or guard.
+
+        The guard only has to hold when the effect applies, that is, when its condition C holds.
+        """
+        bound_precondition = self._increase_decrease_bound_precondition(
+            effect, new_problem
+        )
+        if bound_precondition.is_true() or effect.condition.is_true() or effect.forall:
+            return bound_precondition
+        condition = self._transform_increase_decrease_condition(
+            effect, problem, new_problem
+        )
+        return Or(Not(condition), bound_precondition).simplify()
+
     def _create_precondition_from_variable(
         self, fnode: FNode, value: int, new_problem: Problem
     ) -> Optional[FNode]:
@@ -645,6 +659,17 @@ class IntegerFluentsGeneralRemover(engines.engine.Engine, CompilerMixin):
             and effect.condition.is_true()
         }
 
+        # Fluents whose values the dependent effects use
+        update_var_strs = {
+            str(f)
+            for effect in dependent_effects
+            for expression in (
+                [effect.value, effect.condition]
+                + ([effect.fluent] if effect.is_increase() or effect.is_decrease() else [])
+            )
+            for f in get_fluent_exps_in_expression(expression)
+        }
+
         def solution_substitutions(solution):
             """Map projected values to their encoded expressions."""
             em = new_problem.environment.expression_manager
@@ -715,7 +740,11 @@ class IntegerFluentsGeneralRemover(engines.engine.Engine, CompilerMixin):
                     continue
 
                 # Binary: only add preconditions for fluents that actually appear in the action's original preconditions
-                if self.representation == "binary" and var_str not in prec_var_strs:
+                if (
+                        self.representation == "binary"
+                        and var_str not in prec_var_strs
+                        and var_str not in update_var_strs
+                ):
                     continue
 
                 value = solution[var_str]
@@ -930,19 +959,9 @@ class IntegerFluentsGeneralRemover(engines.engine.Engine, CompilerMixin):
         """Add a single independent effect, representation-specific."""
         # Increase/decrease
         if effect.is_increase() or effect.is_decrease():
-            bound_precondition = self._increase_decrease_bound_precondition(
-                effect, new_problem
+            new_action.add_precondition(
+                self._guarded_increase_decrease_bound(effect, problem, new_problem)
             )
-            if not bound_precondition.is_true():
-                if effect.condition.is_true() or effect.forall:
-                    new_action.add_precondition(bound_precondition)
-                else:
-                    condition = self._transform_increase_decrease_condition(
-                        effect, problem, new_problem
-                    )
-                    new_action.add_precondition(
-                        Or(Not(condition), bound_precondition).simplify()
-                    )
             # Both object and binary: expand via _transform_increase_decrease_effect
             for new_eff in self._transform_increase_decrease_effect(
                 effect, problem, new_problem
@@ -1164,15 +1183,19 @@ class IntegerFluentsGeneralRemover(engines.engine.Engine, CompilerMixin):
             if old_effect.is_increase() or old_effect.is_decrease():
                 fluent = old_effect.fluent.fluent()
 
-                bound_precondition = self._increase_decrease_bound_precondition(
-                    old_effect, new_problem
+                new_action.add_precondition(
+                    self._guarded_increase_decrease_bound(
+                        old_effect, problem, new_problem
+                    )
                 )
-                if not bound_precondition.is_true():
-                    new_action.add_precondition(bound_precondition)
 
-                try:
-                    delta = old_effect.value.constant_value()
-                except:
+                # The amount takes its value in the solution when it is not a constant
+                delta = evaluate_with_solution(
+                    new_problem, old_effect.value, solution
+                ).simplify()
+                if delta.is_int_constant():
+                    delta = delta.int_constant_value()
+                else:
                     # Non-constant delta: fall back to full expansion
                     for new_eff in self._transform_increase_decrease_effect(
                         old_effect, problem, new_problem
@@ -1373,8 +1396,11 @@ class IntegerFluentsGeneralRemover(engines.engine.Engine, CompilerMixin):
                 effect_vars = get_fluent_exps_in_expression(effect.fluent)
                 value_vars = get_fluent_exps_in_expression(effect.value)
                 value_params = get_params_in_expression(effect.value)
-                if any(str(v) in prec_vars for v in effect_vars | value_vars) or (
-                    any(str(p) in prec_vars for p in value_params)
+                if (
+                        any(str(v) in prec_vars for v in effect_vars | value_vars)
+                        or any(str(p) in prec_vars for p in value_params)
+                        # The next value of a non-constant update is computed from a CP-SAT solution
+                        or not effect.value.simplify().is_int_constant()
                 ):
                     dependent_effects.append(effect)
                 else:
@@ -1624,7 +1650,11 @@ class IntegerFluentsGeneralRemover(engines.engine.Engine, CompilerMixin):
         new_to_old = {}
         for old_action in problem.actions:
             new_actions = self._transform_action_integers(
-                problem, new_problem, old_action
+                problem,
+                new_problem,
+                merge_increments(
+                    problem, guard_conflicting_assignments(problem, old_action)
+                ),
             )
             for new_action in new_actions:
                 new_problem.add_action(new_action)

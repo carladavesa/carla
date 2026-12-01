@@ -17,7 +17,10 @@
 import math
 import unified_planning as up
 import unified_planning.engines as engines
-from unified_planning.engines.compilers.utils import remove_write_only_fluents
+from unified_planning.engines.compilers.utils import (
+    merge_increments,
+    remove_write_only_fluents, guard_conflicting_assignments,
+)
 from typing import List, Tuple
 from unified_planning.model.expression import ListExpression
 from unified_planning.model.operators import OperatorKind
@@ -56,6 +59,7 @@ from unified_planning.shortcuts import (
     TRUE,
     ObjectExp,
     Iff,
+    Forall,
 )
 from typing import Dict
 
@@ -1036,8 +1040,15 @@ class IntegerFluentsBasicRemover(engines.engine.Engine, CompilerMixin):
         for effect in old_action.effects:
             bound_prec, new_effects = self._transform_effect(effect, new_problem)
 
-            # Add bound precondition if not trivial
+            # The bound only has to hold when the effect applies, when its condition holds.
             if bound_prec != TRUE():
+                new_condition = self._transform_expression(
+                    effect.condition, new_problem
+                )
+                if new_condition != TRUE():
+                    bound_prec = Or(Not(new_condition), bound_prec).simplify()
+                if effect.forall:
+                    bound_prec = Forall(bound_prec, *effect.forall)
                 new_action.add_precondition(bound_prec)
 
             # Add effects
@@ -1629,7 +1640,12 @@ class IntegerFluentsBasicRemover(engines.engine.Engine, CompilerMixin):
         new_to_old: Dict[Action, Optional[Action]] = {}
         for old_action in cleaned_problem.actions:
             new_action = self._transform_action(
-                cleaned_problem, new_problem, old_action
+                cleaned_problem,
+                new_problem,
+                merge_increments(
+                    cleaned_problem,
+                    guard_conflicting_assignments(cleaned_problem, old_action),
+                ),
             )
             if new_action is not None:
                 new_problem.add_action(new_action)

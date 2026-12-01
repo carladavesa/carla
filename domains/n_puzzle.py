@@ -166,38 +166,43 @@ class NPuzzleDomain(Domain):
         problem.set_initial_value(puzzle, initial_blocks)
 
         # --- Actions ---
-        move_up = InstantaneousAction('move_up', r=IntType(0, n - 1), c=IntType(0, n - 1))
+        # The tile t moves into the empty cell next to it
+        move_up = InstantaneousAction('move_up', r=IntType(0, n - 1), c=IntType(0, n - 1), t=IntType(1, l))
         c = move_up.parameter('c')
         r = move_up.parameter('r')
+        t = move_up.parameter('t')
         move_up.add_precondition(Equals(puzzle[r - 1][c], 0))
-        move_up.add_precondition(Not(Equals(puzzle[r][c], 0)))
-        move_up.add_effect(puzzle[r - 1][c], puzzle[r][c])
+        move_up.add_precondition(Equals(puzzle[r][c], t))
+        move_up.add_effect(puzzle[r - 1][c], t)
         move_up.add_effect(puzzle[r][c], 0)
 
-        move_down = InstantaneousAction('move_down', r=IntType(0, n - 1), c=IntType(0, n - 1))
+        move_down = InstantaneousAction('move_down', r=IntType(0, n - 1), c=IntType(0, n - 1), t=IntType(1, l))
         c = move_down.parameter('c')
         r = move_down.parameter('r')
+        t = move_down.parameter('t')
         move_down.add_precondition(Equals(puzzle[r + 1][c], 0))
-        move_down.add_precondition(Not(Equals(puzzle[r][c], 0)))
-        move_down.add_effect(puzzle[r + 1][c], puzzle[r][c])
+        move_down.add_precondition(Equals(puzzle[r][c], t))
+        move_down.add_effect(puzzle[r + 1][c], t)
         move_down.add_effect(puzzle[r][c], 0)
 
-        move_left = InstantaneousAction('move_left', r=IntType(0, n - 1), c=IntType(0, n - 1))
+        move_left = InstantaneousAction('move_left', r=IntType(0, n - 1), c=IntType(0, n - 1), t=IntType(1, l))
         c = move_left.parameter('c')
         r = move_left.parameter('r')
+        t = move_left.parameter('t')
         move_left.add_precondition(Equals(puzzle[r][c - 1], 0))
-        move_left.add_precondition(Not(Equals(puzzle[r][c], 0)))
-        move_left.add_effect(puzzle[r][c - 1], puzzle[r][c])
+        move_left.add_precondition(Equals(puzzle[r][c], t))
+        move_left.add_effect(puzzle[r][c - 1], t)
         move_left.add_effect(puzzle[r][c], 0)
 
-        move_right = InstantaneousAction('move_right', r=IntType(0, n - 1), c=IntType(0, n - 1))
+        move_right = InstantaneousAction('move_right', r=IntType(0, n - 1), c=IntType(0, n - 1), t=IntType(1, l))
         c = move_right.parameter('c')
         r = move_right.parameter('r')
+        t = move_right.parameter('t')
         move_right.add_precondition(Equals(puzzle[r][c + 1], 0))
-        move_right.add_precondition(Not(Equals(puzzle[r][c], 0)))
-        move_right.add_effect(puzzle[r][c + 1], puzzle[r][c])
+        move_right.add_precondition(Equals(puzzle[r][c], t))
+        move_right.add_effect(puzzle[r][c + 1], t)
         move_right.add_effect(puzzle[r][c], 0)
-
+        
         problem.add_actions([move_up, move_down, move_left, move_right])
 
         # --- Goals ---
