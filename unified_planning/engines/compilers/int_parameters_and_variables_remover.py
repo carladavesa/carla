@@ -18,7 +18,11 @@ from itertools import product
 from fractions import Fraction
 import warnings
 import unified_planning as up
-from unified_planning.exceptions import UPProblemDefinitionError
+from unified_planning.exceptions import (
+    UPConflictingEffectsException,
+    UPProblemDefinitionError,
+    UPUsageError,
+)
 from unified_planning.model.fnode import FNode
 import unified_planning.engines as engines
 from unified_planning.engines.mixins.compiler import CompilationKind, CompilerMixin
@@ -38,7 +42,6 @@ from unified_planning.model import (
     MaximizeExpressionOnFinalState,
     Oversubscription,
     TemporalOversubscription,
-    IntVariable,
     Parameter,
     OperatorKind,
     Effect,
@@ -47,7 +50,12 @@ from unified_planning.model import (
     SimulatedEffect,
 )
 from unified_planning.model.problem_kind_versioning import LATEST_PROBLEM_KIND_VERSION
-from unified_planning.engines.compilers.utils import get_fresh_name
+from unified_planning.engines.compilers.utils import (
+    check_and_simplify_conditions,
+    check_and_simplify_preconditions,
+    get_fresh_name,
+    lift_action_instance,
+)
 from unified_planning.plans import ActionInstance
 from typing import (
     Dict,
@@ -56,6 +64,7 @@ from typing import (
     List,
     Mapping,
     Optional,
+    Set,
     Tuple,
     OrderedDict,
     Union,
@@ -70,32 +79,63 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
     """
     Removes bounded integer action parameters and quantified integer variables.
 
-    Each combination of integer parameter values produces an action candidate.
-    Other parameter types remain in the action signature. For example, an
-    action with ``n: IntType(1, 3)`` and precondition ``n < 2`` produces only the
-    instance with ``n = 1``; the other candidates have false preconditions.
+    Each combination of integer parameter values produces an action. Other parameter types remain.
+    For example, an action with
+        ``n: IntType(1, 3)`` and precondition ``n < 2``
+    produces only the instance with ``n = 1``; the other candidates have false preconditions.
 
-    After substituting action parameters, ``IntVariable`` ranges are expanded
-    into conjunctions for ``Forall``, disjunctions for ``Exists``, and individual
-    effects for universal effects. Both endpoints are included. Dependencies
-    between integer variables determine their expansion order, and all bounds
-    must become integer constants. Object variables remain quantified.
+    After substituting action parameters, integer variable ranges are expanded into conjunctions for ``Forall``,
+    disjunctions for ``Exists``, and individual effects for universal effects. Both endpoints are included.
+    A variable's bounds can depend on action parameters or on other integer variables, e.g. ``j`` with
+    ``upper_bound=i``: ``i`` is expanded first. The range of a variable is the intersection of the range of its
+    type and its bounds, e.g. ``Variable("i", IntType(0, 5), upper_bound=2)`` ranges over 0, 1 and 2.
+    Object variables remain quantified.
 
-    Supports instantaneous and durative actions; continuous effects are not
-    supported. Integer-valued fluents and integer fluent parameters are not
-    removed by this compiler.
+    Supports instantaneous and durative actions; continuous effects are not supported. Integer-valued fluents
+    and integer fluent parameters are not removed.
 
-    The returned ``CompilerResult.map_back_action_instance`` restores the
-    original action and the integer arguments at their original positions.
-    Use it with ``Plan.replace_action_instances`` to reconstruct a plan for
-    the original problem.
+    Substitution can make the index of a fluent fall outside the bounds of its parameter type, e.g. ``f(n + 1)``
+    with ``n = 2`` and ``f`` indexed over ``IntType(0, 2)``. Such a reference is undefined, and ``mode`` selects how
+    it is handled:
+
+    - ``"pddl"`` (default), following the semantics UP uses for undefined numeric fluents: an action instance that
+      reads an undefined reference, in a precondition, in the value or condition of an effect, or in the target of
+      an increase or decrease, is discarded, and so is an instance that assigns to an undefined target, unless the
+      condition of that assignment is false. An undefined goal, or a global timed effect that can never be applied,
+      makes the problem unsolvable.
+    - ``"strict"``: an undefined reference raises an error, even if the action instance would be discarded anyway,
+      e.g. because the reference is guarded by a condition that is false for that instance.
+    - ``"permissive"``: undefinedness propagates through each operator. ``Or``, ``Exists`` and ``Implies`` ignore
+      undefined alternatives unless all of them are undefined, while the other operators become undefined.
+      An undefined precondition or unconditional effect discards the action instance, a conditional effect whose
+      condition is false or undefined is removed, and a conditional effect with an undefined target or value is
+      removed and the negation of its condition is added to the preconditions.
+      A goal that becomes undefined raises an error.
+
+    The mode only affects references that become undefined through substitution; numeric fluents without an
+    initial value keep UP's semantics.
+
+    In all modes, an action effect that assigns a constant outside the bounds of its target fluent is invalid: if it
+    is unconditional, the action instance is discarded; if it is conditional, the effect is removed and the negation
+    of its condition is added to the preconditions. For a global timed effect, this makes the problem unsolvable in
+    pddl mode if the effect always applies, and raises an error otherwise.
+
+    The returned ``CompilerResult.map_back_action_instance`` restores the original action and the integer arguments
+    at their original positions. Use it with ``Plan.replace_action_instances`` to reconstruct a plan for the original
+    problem.
     """
 
-    def __init__(self):
+    def __init__(self, mode: str = "pddl"):
         engines.engine.Engine.__init__(self)
         CompilerMixin.__init__(
             self, CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING
         )
+        if mode not in ("pddl", "strict", "permissive"):
+            raise UPUsageError(
+                f"Unknown mode {mode!r} for ipavr: "
+                "use 'pddl', 'strict' or 'permissive'."
+            )
+        self._mode = mode
 
     @property
     def name(self):
@@ -126,8 +166,9 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         supported_kind.set_conditions_kind("EQUALITIES")
         supported_kind.set_conditions_kind("EXISTENTIAL_CONDITIONS")
         supported_kind.set_conditions_kind("UNIVERSAL_CONDITIONS")
+        supported_kind.set_conditions_kind("INT_VARIABLES_IN_CONDITIONS")
+        supported_kind.set_effects_kind("INT_VARIABLES_IN_EFFECTS")
         supported_kind.set_conditions_kind("COUNTING")
-        supported_kind.set_conditions_kind("INT_VARIABLES")
         supported_kind.set_effects_kind("CONDITIONAL_EFFECTS")
         supported_kind.set_effects_kind("INCREASE_EFFECTS")
         supported_kind.set_effects_kind("DECREASE_EFFECTS")
@@ -181,9 +222,10 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
     ) -> ProblemKind:
         new_kind = problem_kind.clone()
         new_kind.unset_parameters("BOUNDED_INT_ACTION_PARAMETERS")
-        new_kind.unset_conditions_kind("INT_VARIABLES")
+        new_kind.unset_conditions_kind("INT_VARIABLES_IN_CONDITIONS")
+        new_kind.unset_effects_kind("INT_VARIABLES_IN_EFFECTS")
         if (
-            problem_kind.has_int_variables()
+            problem_kind.has_int_variables_in_conditions()
             and problem_kind.has_existential_conditions()
         ):
             new_kind.set_conditions_kind("DISJUNCTIVE_CONDITIONS")
@@ -192,18 +234,28 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
             new_kind.set_conditions_kind("NEGATIVE_CONDITIONS")
             if problem_kind.has_forall_effects():
                 new_kind.set_conditions_kind("UNIVERSAL_CONDITIONS")
+        if problem_kind.has_timed_effects() and (
+            problem_kind.has_int_variables_in_conditions()
+            or problem_kind.has_int_variables_in_effects()
+        ):
+            # In pddl mode, a global timed effect that can never be applied
+            # becomes a false timed goal.
+            new_kind.set_time("TIMED_GOALS")
         return new_kind
 
     # ==================== INT VARIABLE TRANSFORMATION ====================
     def _split_variables(
-        self, variables: Iterable[Union[Variable, IntVariable]]
-    ) -> Tuple[Tuple[Variable, ...], Dict[IntVariable, Tuple[FNode, FNode]]]:
+        self, variables: Iterable[Variable]
+    ) -> Tuple[
+        Tuple[Variable, ...],
+        Dict[Variable, Tuple[Optional[FNode], Optional[FNode]]],
+    ]:
         """Separate regular variables from int variables."""
         regular_vars = []
-        int_vars = {}
+        int_vars: Dict[Variable, Tuple[Optional[FNode], Optional[FNode]]] = {}
         for var in variables:
-            if isinstance(var, IntVariable):
-                int_vars[var] = (var.initial, var.last)
+            if var.type.is_int_type():
+                int_vars[var] = (var.lower_bound, var.upper_bound)
             else:
                 regular_vars.append(var)
         return tuple(regular_vars), int_vars
@@ -216,45 +268,52 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         quantified int variables get concrete integer bounds.
         """
         updated = {}
-        for variable, (initial, last) in int_vars.items():
-            new_initial = self._transform_expression(
-                old_problem, new_problem, initial, int_params, instantiation
-            )
-            new_last = self._transform_expression(
-                old_problem, new_problem, last, int_params, instantiation
-            )
-            if (
-                new_initial is None
-                or not new_initial.is_int_constant()
-                or new_last is None
-                or not new_last.is_int_constant()
-            ):
-                raise UPProblemDefinitionError(
-                    f"The bounds of integer variable {variable.name} must become "
-                    "integer constants after instantiating the enclosing parameters "
-                    "and variables."
+        for variable, bounds in int_vars.items():
+            typename = cast(_IntType, variable.type)
+            lower, upper = typename.lower_bound, typename.upper_bound
+            evaluated: List[Optional[int]] = []
+            for bound in bounds:
+                if bound is None:
+                    evaluated.append(None)
+                    continue
+                transformed = self._transform_expression(
+                    old_problem, new_problem, bound, int_params, instantiation
                 )
-            updated[variable] = (
-                new_initial.constant_value(),
-                new_last.constant_value(),
-            )
+                if transformed is None or not transformed.is_int_constant():
+                    raise UPProblemDefinitionError(
+                        f"The bounds of integer variable {variable.name} must become "
+                        "integer constants after instantiating the enclosing parameters "
+                        "and variables."
+                    )
+                evaluated.append(transformed.int_constant_value())
+            initial, last = evaluated
+            if initial is not None:
+                lower = initial if lower is None else max(lower, initial)
+            if last is not None:
+                upper = last if upper is None else min(upper, last)
+            if lower is None or upper is None:
+                raise UPProblemDefinitionError(
+                    f"IPAVR requires finite bounds for integer variable {variable.name}"
+                )
+            updated[variable] = (lower, upper)
         return updated
 
     def _get_int_var_instantiations(
         self,
         old_problem: Problem,
         new_problem: Problem,
-        int_vars: Dict[IntVariable, Tuple[FNode, FNode]],
-        int_params: Dict[Union[Parameter, IntVariable], int],
+        int_vars: Dict[Variable, Tuple[Optional[FNode], Optional[FNode]]],
+        int_params: Dict[Union[Parameter, Variable], int],
         instantiation: Tuple[int, ...],
-    ) -> Iterator[Tuple[Dict[Union[Parameter, IntVariable], int], Tuple[int, ...]]]:
+    ) -> Iterator[Tuple[Dict[Union[Parameter, Variable], int], Tuple[int, ...]]]:
         """Evaluate dependent ranges after instantiating their dependencies."""
         oracle = old_problem.environment.free_vars_oracle
         dependencies = {}
         for variable, bounds in int_vars.items():
-            free_vars = oracle.get_free_variables(
-                bounds[0]
-            ) | oracle.get_free_variables(bounds[1])
+            free_vars: Set[Variable] = set()
+            for bound in bounds:
+                if bound is not None:
+                    free_vars.update(oracle.get_free_variables(bound))
             unbound = free_vars.difference(int_vars, int_params)
             if unbound:
                 names = ", ".join(sorted(v.name for v in unbound))
@@ -310,7 +369,7 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         old_problem: Problem,
         new_problem: Problem,
         node: FNode,
-        int_params: Dict[Union[Parameter, IntVariable], int],
+        int_params: Dict[Union[Parameter, Variable], int],
         instantiation: Tuple[int, ...],
     ) -> Optional[FNode]:
         """
@@ -358,9 +417,9 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
                     old_problem, new_problem, arg, expanded_int_params, full_inst
                 )
                 if transformed is None:
-                    # Forall is strict; Exists ignores undefined instances
+                    # In permissive mode, Exists ignores undefined instances
                     # unless every instance is undefined.
-                    if node.is_forall():
+                    if node.is_forall() or self._mode == "pddl":
                         return None
                     continue
                 expanded_args.append(transformed)
@@ -388,12 +447,31 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         if node.fluent() in self._undefined_derived:
             return None  # Derived fluent whose axioms are all undefined
         new_args = []
-        for arg in node.args:
+        for arg, parameter in zip(node.args, node.fluent().signature):
             transformed = self._transform_expression(
                 old_problem, new_problem, arg, int_params, instantiation
             )
             if transformed is None:
                 return None
+            if transformed.is_int_constant() and parameter.type.is_int_type():
+                # An index outside the parameter's bounds refers to no fluent.
+                parameter_type = cast(_IntType, parameter.type)
+                index = transformed.int_constant_value()
+                lower, upper = parameter_type.lower_bound, parameter_type.upper_bound
+                if (lower is not None and index < lower) or (
+                    upper is not None and index > upper
+                ):
+                    if self._mode == "strict":
+                        values = ", ".join(
+                            f"{p.name} = {instantiation[i]}"
+                            for p, i in int_params.items()
+                        )
+                        raise UPProblemDefinitionError(
+                            f"Out-of-range fluent index in {node}"
+                            f"{f' with {values}' if values else ''}: {index} is "
+                            f"outside the bounds of {parameter_type}."
+                        )
+                    return None
             new_args.append(transformed)
         return node.fluent()(*new_args)
 
@@ -403,7 +481,9 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         """Handle undefined (None) values in arguments based on operator semantics."""
         if None not in args:
             return args
-        if node_type in {OperatorKind.OR, OperatorKind.COUNT, OperatorKind.EXISTS}:
+        if self._mode == "pddl":
+            return None
+        if node_type in {OperatorKind.OR, OperatorKind.EXISTS}:
             filtered = [arg for arg in args if arg is not None]
             return filtered if filtered else None
         elif node_type == OperatorKind.IMPLIES:
@@ -418,11 +498,11 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         old_problem: Problem,
         new_problem: Problem,
         node: FNode,
-        int_params: Dict[Union[Parameter, IntVariable], int],
+        int_params: Dict[Union[Parameter, Variable], int],
         instantiation: Tuple[int, ...],
     ) -> Union[FNode, None]:
-        """Generic recursive transformation. Arithmetic that becomes undefined after substitution
-        (e.g. division by zero) is handled and returned as None."""
+        """Generic recursive transformation. Undefined arguments are handled according to the operator semantics
+        and may make the result None."""
         em = old_problem.environment.expression_manager
         new_args = [
             self._transform_expression(
@@ -437,19 +517,14 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         defined_args = self._handle_undef_args(node.node_type, new_args, em)
         if defined_args is None or defined_args == []:
             return None
-        try:
-            return em.create_node(node.node_type, tuple(defined_args)).simplify()
-        except (
-            ZeroDivisionError
-        ):  # division by zero is currently the only undefined arithmetic
-            return None
+        return em.create_node(node.node_type, tuple(defined_args)).simplify()
 
     def _transform_expression(
         self,
         old_problem: Problem,
         new_problem: Problem,
         node: FNode,
-        int_params: Optional[Dict[Union[Parameter, IntVariable], int]] = None,
+        int_params: Optional[Dict[Union[Parameter, Variable], int]] = None,
         instantiation: Optional[Tuple[int, ...]] = None,
     ) -> Union[FNode, None]:
         """
@@ -462,11 +537,11 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         if instantiation is None:
             instantiation = ()
         # Base cases
-        if node.is_constant() or node.is_variable_exp() or node.is_timing_exp():
+        if node.is_constant() or node.is_timing_exp():
             return node
 
-        if node.is_int_variable_exp():
-            variable = node.int_variable()
+        if node.is_variable_exp():
+            variable = node.variable()
             if variable in int_params:
                 var_index = int_params[variable]
                 return old_problem.environment.expression_manager.Int(
@@ -500,14 +575,16 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
 
     def _transform_simulated_effect(
         self, problem, new_problem, effect, int_param_map, instantiation
-    ) -> SimulatedEffect:
-        """Instantiate targets and restore integer arguments for the callback."""
+    ) -> Optional[SimulatedEffect]:
+        """Instantiate targets and restore integer arguments for the callback.
+        Returns None if a target is undefined."""
         fluents = []
         for fluent in effect.fluents:
             transformed = self._transform_expression(
                 problem, new_problem, fluent, int_param_map, instantiation
             )
-            assert transformed is not None
+            if transformed is None:
+                return None
             fluents.append(transformed)
         em = problem.environment.expression_manager
         integer_arguments = {
@@ -558,6 +635,18 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         not modify an action or a problem.
         """
         em = effect.environment.expression_manager
+        if self._mode == "pddl" and None in (fluent, value, condition):
+            # As in UP, only reads matter: an undefined target that is just
+            # written (not increased or decreased) is harmless if the effect
+            # never fires.
+            if (
+                value is not None
+                and condition is not None
+                and condition.is_false()
+                and effect.is_assignment()
+            ):
+                return None, em.TRUE()
+            return None, em.FALSE()
         if condition is None or condition.is_false():
             return None, em.TRUE()
         if fluent is not None and value is not None:
@@ -587,7 +676,7 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         old_problem: Problem,
         new_problem: Problem,
         effect: Effect,
-        int_param_map: Dict[Union[Parameter, IntVariable], int],
+        int_param_map: Dict[Union[Parameter, Variable], int],
         instantiation: Tuple[int, ...],
     ) -> Iterator[Tuple[Optional[Effect], FNode]]:
         """
@@ -651,7 +740,7 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         new_problem: Problem,
         old_action: Action,
         new_action: Action,
-        int_param_map: Dict[Union[Parameter, IntVariable], int],
+        int_param_map: Dict[Union[Parameter, Variable], int],
         instantiation: Tuple[int, ...],
     ) -> bool:
         """
@@ -681,7 +770,11 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
                             assert timing is not None
                             new_action.add_condition(timing, guard)
                     if transformed is not None:
-                        self._add_effect_to_action(new_action, transformed, timing)
+                        try:
+                            self._add_effect_to_action(new_action, transformed, timing)
+                        except UPConflictingEffectsException:
+                            # As in the grounder, the instance is just invalid.
+                            return False
         return True
 
     def _transform_timed_effects(self, problem: Problem, new_problem: Problem):
@@ -691,11 +784,15 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
                 for transformed, guard in self._instantiate_effect(
                     problem, new_problem, effect, {}, ()
                 ):
-                    if not guard.is_true():
+                    if guard.is_false() and self._mode == "pddl":
+                        # As UP does for undefined numeric fluents, the effect
+                        # always happens, so the problem becomes unsolvable.
+                        new_problem.add_timed_goal(timing, guard)
+                    elif not guard.is_true():
                         raise UPProblemDefinitionError(
                             f"IPAVR cannot compile global timed effect at {timing}: "
-                            "integer-variable expansion produces an invalid effect "
-                            f"that may be enabled. Check the effect: {effect}"
+                            "integer-variable expansion produces an undefined or "
+                            f"invalid effect. Check the effect: {effect}"
                         )
                     if transformed is not None:
                         new_problem._add_effect_instance(timing, transformed)
@@ -706,7 +803,7 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         new_problem: Problem,
         action: Action,
         regular_params: OrderedDict,
-        int_param_map: Dict[Union[Parameter, IntVariable], int],
+        int_param_map: Dict[Union[Parameter, Variable], int],
         instantiation: Tuple[int, ...],
     ) -> Union[Action, None]:
         """
@@ -798,11 +895,34 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
                     int_param_map,
                     instantiation,
                 )
-                if isinstance(new_action, InstantaneousAction):
-                    new_action.set_simulated_effect(simulated)
-                else:
-                    assert timing is not None
-                    new_action.set_simulated_effect(timing, simulated)
+                if simulated is None:
+                    return None
+                try:
+                    if isinstance(new_action, InstantaneousAction):
+                        new_action.set_simulated_effect(simulated)
+                    else:
+                        assert timing is not None
+                        new_action.set_simulated_effect(timing, simulated)
+                except UPConflictingEffectsException:
+                    return None
+
+        # Simplify all conditions together, so that contradictions between different conditions discard the instance
+        simplifier = new_problem.environment.simplifier
+        if isinstance(new_action, InstantaneousAction):
+            feasible, _ = check_and_simplify_preconditions(
+                new_problem, new_action, simplifier
+            )
+            if not feasible:
+                return None
+        else:
+            feasible, new_conditions = check_and_simplify_conditions(
+                new_problem, new_action, simplifier
+            )
+            if not feasible:
+                return None
+            new_action.clear_conditions()
+            for interval, condition in new_conditions:
+                new_action.add_condition(interval, condition)
         return new_action
 
     def _instantiate_action(
@@ -817,7 +937,7 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         """
         # Separate regular and integer parameters
         regular_params = OrderedDict()
-        int_param_map: Dict[Union[Parameter, IntVariable], int] = {}
+        int_param_map: Dict[Union[Parameter, Variable], int] = {}
         int_param_ranges: Dict[Parameter, Tuple[int, int]] = {}
 
         for param in action.parameters:
@@ -839,6 +959,10 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         instantiation = self._get_range_instantiation(int_param_ranges)
         result = []
         for inst in instantiation:
+            if self._mode == "strict":
+                self._check_references(
+                    problem, new_problem, action, int_param_map, inst
+                )
             new_action = self._create_instantiated_action(
                 problem, new_problem, action, regular_params, int_param_map, inst
             )
@@ -846,24 +970,80 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
                 result.append((new_action, inst))
         return result
 
+    def _check_references(
+        self,
+        problem: Problem,
+        new_problem: Problem,
+        action: Action,
+        int_param_map: Dict[Union[Parameter, Variable], int],
+        instantiation: Tuple[int, ...],
+    ):
+        """
+        Evaluate every expression of the action instance, so that in strict mode
+        an out-of-range reference raises an error even when the instance would be
+        discarded before reaching it.
+        """
+        expressions: List[FNode] = []
+        effects: List[Effect] = []
+        simulated_effects: List[Optional[SimulatedEffect]] = []
+        if isinstance(action, InstantaneousAction):
+            expressions.extend(action.preconditions)
+            effects.extend(action.effects)
+            simulated_effects.append(action.simulated_effect)
+        elif isinstance(action, DurativeAction):
+            for conditions in action.conditions.values():
+                expressions.extend(conditions)
+            expressions.extend((action.duration.lower, action.duration.upper))
+            for timed_effects in action.effects.values():
+                effects.extend(timed_effects)
+            simulated_effects.extend(action.simulated_effects.values())
+        for simulated in simulated_effects:
+            if simulated is not None:
+                expressions.extend(simulated.fluents)
+        for expression in expressions:
+            self._transform_expression(
+                problem, new_problem, expression, int_param_map, instantiation
+            )
+        for effect in effects:
+            for _ in self._instantiate_effect(
+                problem, new_problem, effect, int_param_map, instantiation
+            ):
+                pass
+
     def _transform_actions(
         self, problem: Problem, new_problem: Problem
-    ) -> Dict[Action, Tuple[Action, Tuple[int, ...]]]:
-        """Transform all actions by grounding integer parameters."""
-        new_to_old = {}
+    ) -> Dict[Action, Tuple[Action, List[FNode]]]:
+        """
+        Transform all actions by grounding integer parameters. Returns, for each new action, the original action and
+        its original parameters: integer parameters are replaced by their values, and the other parameters are kept
+        as parameter expressions, which lift_action_instance replaces with the actual parameters of the action instance.
+        """
+        em = problem.environment.expression_manager
+        trace_back_map: Dict[Action, Tuple[Action, List[FNode]]] = {}
         for action in problem.actions:
             instantiated_actions = self._instantiate_action(
                 problem, new_problem, action
             )
             for new_action, instantiation in instantiated_actions:
                 new_problem.add_action(new_action)
-                new_to_old[new_action] = (action, instantiation)
-        return new_to_old
+                values = iter(instantiation)
+                trace_back_map[new_action] = (
+                    action,
+                    [
+                        (
+                            em.Int(next(values))
+                            if parameter.type.is_int_type()
+                            else em.ParameterExp(parameter)
+                        )
+                        for parameter in action.parameters
+                    ],
+                )
+        return trace_back_map
 
-    # ==================== AXIOMS TRANSFORMATION ====================
+        # ==================== AXIOMS TRANSFORMATION ====================
 
     def _transform_axioms(
-        self, problem: Problem, new_problem: Problem, new_to_old: Dict
+            self, problem: Problem, new_problem: Problem, new_to_old: Dict
     ):
         """
         Transform axioms by replacing integer parameter references.
@@ -907,7 +1087,7 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         self,
         problem: Problem,
         new_problem: Problem,
-        new_to_old: Dict[Action, Tuple[Action, Tuple[int, ...]]],
+        trace_back_map: Dict[Action, Tuple[Action, List[FNode]]],
     ):
         """Transform quality metrics, handling action costs with integer parameter substitution."""
         for qm in problem.quality_metrics:
@@ -915,7 +1095,7 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
                 new_problem.add_quality_metric(qm)
             elif qm.is_minimize_action_costs():
                 assert isinstance(qm, MinimizeActionCosts)
-                new_costs = self._transform_action_costs(qm, new_to_old)
+                new_costs = self._transform_action_costs(qm, trace_back_map)
                 new_problem.add_quality_metric(
                     MinimizeActionCosts(
                         new_costs,
@@ -974,44 +1154,46 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
     def _transform_action_costs(
         self,
         qm: MinimizeActionCosts,
-        new_to_old: Dict[Action, Tuple[Action, Tuple[int, ...]]],
+        trace_back_map: Dict[Action, Tuple[Action, List[FNode]]],
     ) -> Dict[Action, Expression]:
         """Transform action costs by substituting integer parameter values."""
         new_costs: Dict[Action, Expression] = {}
-        for new_action, (old_action, instantiation) in new_to_old.items():
-            if old_action is None:
-                continue
+        for new_action, (old_action, parameters) in trace_back_map.items():
             old_cost = qm.get_action_cost(old_action)
             if old_cost is None:
                 continue
-            integer_parameters = (
-                parameter
-                for parameter in old_action.parameters
-                if parameter.type.is_int_type()
-            )
             substitutions: Dict[Expression, Expression] = dict(
-                zip(integer_parameters, instantiation)
+                zip(old_action.parameters, parameters)
             )
             new_costs[new_action] = old_cost.substitute(substitutions)
         return new_costs
 
     # ==================== GOALS TRANSFORMATION ====================
     def _transform_goals(self, problem: Problem, new_problem: Problem):
+        # In strict mode, as UP does for undefined numeric fluents, an undefined
+        # goal can never be satisfied.
+        false = new_problem.environment.expression_manager.FALSE()
         for goal in problem.goals:
             transformed = self._transform_expression(problem, new_problem, goal)
             if transformed is None:
-                raise UPProblemDefinitionError(
-                    f"Undefined final goal after expanding integer variables: {goal}"
-                )
+                if self._mode == "pddl":
+                    transformed = false
+                else:
+                    raise UPProblemDefinitionError(
+                        f"Undefined final goal after expanding integer variables: {goal}"
+                    )
             new_problem.add_goal(transformed)
         for interval, goals in problem.timed_goals.items():
             for goal in goals:
                 transformed = self._transform_expression(problem, new_problem, goal)
                 if transformed is None:
-                    raise UPProblemDefinitionError(
-                        f"Undefined timed goal in interval {interval} "
-                        f"after expanding integer variables: {goal}"
-                    )
+                    if self._mode == "pddl":
+                        transformed = false
+                    else:
+                        raise UPProblemDefinitionError(
+                            f"Undefined timed goal in interval {interval} "
+                            f"after expanding integer variables: {goal}"
+                        )
                 new_problem.add_timed_goal(interval, transformed)
         for constraint in problem.trajectory_constraints:
             transformed = self._transform_expression(problem, new_problem, constraint)
@@ -1022,28 +1204,6 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
             elif not transformed.is_true():
                 new_problem.add_trajectory_constraint(transformed)
 
-    @staticmethod
-    def _map_back_action_instance(
-        action_instance: ActionInstance,
-        new_to_old: Dict[Action, Tuple[Action, Tuple[int, ...]]],
-    ) -> ActionInstance:
-        """Restore integer arguments in their original positions."""
-        original_action, integer_values = new_to_old[action_instance.action]
-        integers = iter(integer_values)
-        remaining = iter(action_instance.actual_parameters)
-
-        parameters = [
-            next(integers) if parameter.type.is_int_type() else next(remaining)
-            for parameter in original_action.parameters
-        ]
-
-        return ActionInstance(
-            original_action,
-            parameters,
-            action_instance.agent,
-            action_instance.motion_paths,
-        )
-
     def _compile(
         self,
         problem: "up.model.AbstractProblem",
@@ -1052,28 +1212,33 @@ class IntParametersAndVariablesRemover(engines.engine.Engine, CompilerMixin):
         """Main compilation."""
         assert isinstance(problem, Problem)
 
-        new_problem = problem.clone()
+        if type(problem) is Problem:
+            new_problem = Problem(problem.name, problem.environment)
+            problem._clone_to_without_actions_and_metrics(new_problem)
+        else:
+            new_problem = problem.clone()
+            new_problem.clear_actions()
+            new_problem.clear_quality_metrics()
+
         new_problem.name = f"{self.name}_{problem.name}"
-        new_problem.clear_actions()
-        new_problem.clear_axioms()
         new_problem.clear_goals()
         new_problem.clear_timed_goals()
         new_problem.clear_timed_effects()
         new_problem.clear_trajectory_constraints()
-        new_problem.clear_quality_metrics()
 
         # Axioms go first, so that actions and goals know which derived fluents are undefined
         self._undefined_derived = set()
         axioms_new_to_old = {}
         self._transform_axioms(problem, new_problem, axioms_new_to_old)
-        new_to_old = self._transform_actions(problem, new_problem)
-        self._transform_quality_metrics(problem, new_problem, new_to_old)
-        new_to_old.update(axioms_new_to_old)
+
+        trace_back_map = self._transform_actions(problem, new_problem)
+        self._transform_quality_metrics(problem, new_problem, trace_back_map)
+        trace_back_map.update(axioms_new_to_old)
         self._transform_goals(problem, new_problem)
         self._transform_timed_effects(problem, new_problem)
 
         return CompilerResult(
             new_problem,
-            partial(self._map_back_action_instance, new_to_old=new_to_old),
+            partial(lift_action_instance, map=trace_back_map),
             self.name,
         )

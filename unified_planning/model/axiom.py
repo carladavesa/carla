@@ -53,9 +53,7 @@ class Axiom(InstantaneousAction):
         fluent: Union["up.model.fnode.FNode", "up.model.fluent.Fluent"],
         value: "up.model.expression.Expression" = True,
         condition: "up.model.expression.BoolExpression" = True,
-        forall: Iterable[
-            Union["up.model.variable.Variable", "up.model.int_variable.IntVariable"]
-        ] = tuple(),
+        forall: Iterable["up.model.variable.Variable"] = tuple(),
     ):
         if value != True:
             raise UPUsageError("value can only be true for an axiom")

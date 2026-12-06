@@ -83,10 +83,13 @@ def check_and_simplify_conditions(
 ) -> Tuple[bool, List[Tuple[TimeInterval, FNode]]]:
     """
     Simplifies conditions and if it is False (a contraddiction)
-    returns False, otherwise returns True.
+    returns False, otherwise returns True. A contradiction on an interval that might be empty
+    (see :func:`~unified_planning.model.timing.is_never_empty`) does not make the action
+    infeasible: it is kept as a `False` condition, satisfied only by the durations that make
+    that interval empty.
     If the simplification is True (a tautology) removes all conditions at the given timing.
     If the simplification is still an AND rewrites back every "arg" of the AND
-    in the conditions
+    in the conditions.
     If the simplification is not an AND sets the simplification as the only
     condition at the given timing.
     Then, the new conditions are returned as a List[Tuple[Timing, FNode]] and the user can
@@ -102,10 +105,12 @@ def check_and_simplify_conditions(
         cs = simplifier.simplify(c)
         if cs.is_bool_constant():
             if not cs.bool_constant_value():
-                return (
-                    False,
-                    [],
-                )
+                if up.model.timing.is_never_empty(i, action.duration):
+                    return (
+                        False,
+                        [],
+                    )
+                nac.append((i, cs))
         else:
             if cs.is_and():
                 for new_cond in cs.args:
@@ -328,7 +333,8 @@ def create_action_with_given_subs(
         try:
             new_durative_action.set_duration_constraint(new_duration)
         except UPProblemDefinitionError:
-            # the simplified interval is empty, so this grounding can never be applied
+            # the simplified interval is empty or admits no positive duration, so this
+            # grounding can never be applied
             return None
 
         old_conditions = {
@@ -443,9 +449,18 @@ def lift_action_instance(
     (original_action, parameters).
 
     Where the grounded action is obtained by grounding
-    the "original_action" with the specific "parameters"."""
+    the "original_action" with the specific "parameters".
+
+    In a partial grounding, the parameters that are not grounded appear as their own parameter expression,
+    and are filled, in order, with the actual parameters of the given action instance."""
     lifted_action, parameters = map[action_instance.action]
-    return ActionInstance(lifted_action, tuple(parameters))
+    actual_parameters = iter(action_instance.actual_parameters)
+    return ActionInstance(
+        lifted_action,
+        tuple(
+            next(actual_parameters) if p.is_parameter_exp() else p for p in parameters
+        ),
+    )
 
 
 def replace_action(
@@ -988,11 +1003,12 @@ def check_no_division(expression: FNode, context: str) -> None:
         elif node.is_set_constant():
             pending.extend(node.set_constant_value())
         variables = node.variables() if node.is_forall() or node.is_exists() else ()
-        if node.is_int_variable_exp():
-            variables = (node.int_variable(),)
+        if node.is_variable_exp():
+            variables = (node.variable(),)
         for variable in variables:
-            if isinstance(variable, up.model.IntVariable):
-                pending.extend((variable.initial, variable.last))
+            for bound in (variable.lower_bound, variable.upper_bound):
+                if bound is not None:
+                    pending.append(bound)
 
 
 def check_problem_no_division(problem: Problem) -> None:
@@ -1002,9 +1018,9 @@ def check_problem_no_division(problem: Problem) -> None:
         for expression in (effect.fluent, effect.value, effect.condition):
             check_no_division(expression, context)
         for variable in effect.forall:
-            if isinstance(variable, up.model.IntVariable):
-                check_no_division(variable.initial, context)
-                check_no_division(variable.last, context)
+            for bound in (variable.lower_bound, variable.upper_bound):
+                if bound is not None:
+                    check_no_division(bound, context)
 
     for action in list(problem.actions) + list(problem.axioms):
         context = f"action or axiom '{action.name}'"
@@ -1306,8 +1322,8 @@ def add_cp_constraints(
         # Compute all combinations of values for the quantifier variables
         value_lists: List[List[FNode]] = []
         for variable in variables_list:
-            assert isinstance(variable, Variable), (
-                "Compile IntVariable with INT_PARAMETERS_AND_VARIABLES_REMOVING "
+            assert variable.lower_bound is None and variable.upper_bound is None, (
+                "Compile bounded integer variables with INT_PARAMETERS_AND_VARIABLES_REMOVING "
                 "before translating quantifiers to CP-SAT."
             )
             var_type = variable.type

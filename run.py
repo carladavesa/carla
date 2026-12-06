@@ -47,13 +47,13 @@ COMPILATION_PIPELINES = {
     # -------- Baselines --------
     # For problems already in classical form (booleans + user types)
     "B1": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
     ],
     # For problems with integer fluents, targeting a numeric planner
     "B2": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         CompilationKind.BOUNDED_TYPES_REMOVING,
     ],
@@ -61,14 +61,14 @@ COMPILATION_PIPELINES = {
     # -------- Integer fluents (basic) --------
     # For problems with simple integer patterns (equality, ordered comparisons, plus/minus arithmetic).
     "I1": [ # object encoding, classical output
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.INTEGER_FLUENTS_BASIC_REMOVING, {"representation": "object"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
         CompilationKind.CONDITIONAL_EFFECTS_REMOVING
     ],
     "I2": [ # binary encoding, classical output
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.INTEGER_FLUENTS_BASIC_REMOVING, {"representation": "binary"}),
         CompilationKind.CONDITIONAL_EFFECTS_REMOVING,
@@ -78,14 +78,14 @@ COMPILATION_PIPELINES = {
     # -------- Integer fluents (general) --------
     # For problems with arbitrary integer arithmetic. Uses CP-SAT internally to compile to classical planning.
     "I3": [ # object encoding, classical output
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "object"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
         #CompilationKind.CONDITIONAL_EFFECTS_REMOVING,
     ],
     "I4": [ # binary encoding, classical output
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "binary"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
@@ -95,28 +95,28 @@ COMPILATION_PIPELINES = {
     # -------- Count expressions --------
     # For problems with Count expressions in preconditions or goals
     "C1": [ # Count -> DNF, classical output
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.COUNT_REMOVING, {"target": "bool"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
         #CompilationKind.CONDITIONAL_EFFECTS_REMOVING,
     ],
     "C1+A": [ # + axioms
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.COUNT_REMOVING, {"target": "bool"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
         CompilationKind.GOALS_AS_AXIOMS,
     ],
     "C2": [ # Count -> integer sum, numeric planner
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.COUNT_REMOVING, {"target": "int"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
         CompilationKind.BOUNDED_TYPES_REMOVING,
     ],
     "C3": [ # Count -> integer sum -> object encoding, classical output
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.COUNT_REMOVING, {"target": "int"}),
         (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "object"}),
@@ -124,7 +124,7 @@ COMPILATION_PIPELINES = {
         #CompilationKind.CONDITIONAL_EFFECTS_REMOVING,
     ],
     "C3+A": [ # + axioms
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.COUNT_REMOVING, {"target": "int"}),
         (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "object"}),
@@ -132,7 +132,7 @@ COMPILATION_PIPELINES = {
         CompilationKind.GOALS_AS_AXIOMS,
     ],
     "C4": [ # Count -> integer sum -> binary encoding, classical output
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.COUNT_REMOVING, {"target": "int"}),
         (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "binary"}),
@@ -140,7 +140,7 @@ COMPILATION_PIPELINES = {
         #CompilationKind.CONDITIONAL_EFFECTS_REMOVING,
     ],
     "C4+A": [ # + axioms
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.COUNT_REMOVING, {"target": "int"}),
         (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "binary"}),
@@ -197,28 +197,28 @@ COMPILATION_PIPELINES = {
     # -------- Combined --------
     # For problems with array and set fluents.
     "M1": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "integer"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
         CompilationKind.BOUNDED_TYPES_REMOVING,
     ],
     "M2": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "integer"}),
         (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "object"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
     ],
     "M3": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "integer"}),
         (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "binary"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
     ],
     "M4": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "count"}),
         (CompilationKind.COUNT_REMOVING, {"target": "bool"}),
@@ -226,7 +226,7 @@ COMPILATION_PIPELINES = {
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
     ],
     "M5": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "count"}),
         (CompilationKind.COUNT_REMOVING, {"target": "bool"}),
@@ -234,7 +234,7 @@ COMPILATION_PIPELINES = {
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
     ],
     "M6": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "count"}),
         (CompilationKind.COUNT_REMOVING, {"target": "int"}),
@@ -242,7 +242,7 @@ COMPILATION_PIPELINES = {
         CompilationKind.BOUNDED_TYPES_REMOVING,
     ],
     "M7": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "count"}),
         (CompilationKind.COUNT_REMOVING, {"target": "int"}),
@@ -250,7 +250,7 @@ COMPILATION_PIPELINES = {
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
     ],
     "M8": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "count"}),
         (CompilationKind.COUNT_REMOVING, {"target": "int"}),
@@ -258,14 +258,14 @@ COMPILATION_PIPELINES = {
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
     ],
     "M9": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "count"}),
         (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "object"}),
         CompilationKind.USERTYPE_FLUENTS_REMOVING,
     ],
     "M10": [
-        CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING,
+        (CompilationKind.INT_PARAMETERS_AND_VARIABLES_REMOVING, {"mode": "permissive"}),
         (CompilationKind.ARRAY_FLUENTS_REMOVING, {"mode": "permissive"}),
         (CompilationKind.SET_FLUENTS_REMOVING, {"cardinality_encoding": "count"}),
         (CompilationKind.INTEGER_FLUENTS_GENERAL_REMOVING, {"representation": "binary"}),

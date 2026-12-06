@@ -11,6 +11,7 @@ import random
 import re
 from typing import Dict, Optional
 
+from unified_planning.model import Variable
 from unified_planning.shortcuts import (
     ArrayType,
     Equals,
@@ -20,7 +21,6 @@ from unified_planning.shortcuts import (
     InstantaneousAction,
     MinimizeActionCosts,
     Problem,
-    IntVariable,
 )
 
 from domains.base import Domain
@@ -133,7 +133,7 @@ class PancakeSortingDomain(Domain):
 
         flip = InstantaneousAction("flip", f=IntType(1, n - 1))
         f = flip.parameter("f")
-        b = IntVariable("b", 0, f)
+        b = Variable("b", IntType(), lower_bound=0, upper_bound=f)
         flip.add_effect(pancake[b], pancake[f - b], forall=[b])
         problem.add_action(flip)
 

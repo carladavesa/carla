@@ -3,18 +3,16 @@
 Example:
   python run.py --domain labyrinth --compilation up --solving fast-downward
 """
-import math
 from typing import Dict, Optional
-from unified_planning.model import Action, Expression, Object, IntVariable, Variable
+from unified_planning.model import Action, Expression, Object, Variable
 from unified_planning.shortcuts import (
     ArrayType,
-    Equals,
     Fluent,
     Int,
     IntType,
     InstantaneousAction,
     MinimizeActionCosts,
-    Problem, UserType, Minus, Plus, LE, GE, Forall, Not, Implies, And, Exists,
+    Problem, UserType, Forall, Not, Implies, And, Exists,
 )
 
 from domains.base import Domain
@@ -257,11 +255,11 @@ class LabyrinthDomain(Domain):
         rotate_col_up = InstantaneousAction('rotate_col_up', c=IntType(0, n - 1))
         c = rotate_col_up.parameter('c')
         # the robot is not on any row of the column being rotated
-        all_rows = IntVariable('all_rows', 0, n - 1)
+        all_rows = Variable('all_rows',  IntType(0, n - 1))
         x = Variable('x', Card)
         rotate_col_up.add_precondition(Forall(Implies(card_at(x)[all_rows][c], Not(robot_at(x))), all_rows, x))
         # actual rotation of cells
-        rotated_rows = IntVariable("rotated_rows", 1, n - 1)
+        rotated_rows = Variable("rotated_rows", 1, n - 1)
         rotate_col_up.add_effect(card_at(x)[rotated_rows - 1][c], True, condition=card_at(x)[rotated_rows][c],
                                  forall=[rotated_rows, x])
         rotate_col_up.add_effect(card_at(x)[rotated_rows - 1][c], False, condition=card_at(x)[rotated_rows - 1][c],
@@ -273,11 +271,11 @@ class LabyrinthDomain(Domain):
         rotate_col_down = InstantaneousAction('rotate_col_down', c=IntType(0, n - 1))
         c = rotate_col_down.parameter('c')
         # the robot is not on any row of the column being rotated
-        all_rows = IntVariable('all_rows', 0, n - 1)
+        all_rows = Variable('all_rows', IntType(0, n - 1))
         x = Variable('x', Card)
         rotate_col_down.add_precondition(Forall(Implies(card_at(x)[all_rows][c], Not(robot_at(x))), all_rows, x))
         # actual rotation of cells
-        rotated_rows = IntVariable("rotated_rows", 1, n - 1)
+        rotated_rows = Variable("rotated_rows", IntType(1, n - 1))
         rotate_col_down.add_effect(card_at(x)[rotated_rows][c], True, condition=card_at(x)[rotated_rows - 1][c],
                                    forall=[rotated_rows, x])
         rotate_col_down.add_effect(card_at(x)[rotated_rows][c], False, condition=card_at(x)[rotated_rows][c],
@@ -289,11 +287,11 @@ class LabyrinthDomain(Domain):
         rotate_row_left = InstantaneousAction('rotate_row_left', r=IntType(0, n - 1))
         r = rotate_row_left.parameter('r')
         # the robot is not on any column of the row being rotated
-        all_cols = IntVariable("all_cols", 0, n - 1)
+        all_cols = Variable("all_cols", IntType(0, n - 1))
         x = Variable('x', Card)
         rotate_row_left.add_precondition(Forall(Implies(card_at(x)[r][all_cols], Not(robot_at(x))), all_cols, x))
         # actual rotation of cells
-        rotated_cols = IntVariable("rotated_cols", 0, n - 2)
+        rotated_cols = Variable("rotated_cols", IntType(0, n - 2))
         rotate_row_left.add_effect(card_at(x)[r][rotated_cols], True, condition=card_at(x)[r][rotated_cols + 1],
                                    forall=[rotated_cols, x])
         rotate_row_left.add_effect(card_at(x)[r][rotated_cols], False, condition=card_at(x)[r][rotated_cols],
@@ -305,11 +303,11 @@ class LabyrinthDomain(Domain):
         rotate_row_right = InstantaneousAction('rotate_row_right', r=IntType(0, n - 1))
         r = rotate_row_right.parameter('r')
         # the robot is not on any column of the row being rotated
-        all_cols = IntVariable("all_cols", 0, n - 1)
+        all_cols = Variable("all_cols", IntType(0, n - 1))
         x = Variable('x', Card)
         rotate_row_right.add_precondition(Forall(Implies(card_at(x)[r][all_cols], Not(robot_at(x))), all_cols, x))
         # actual rotation of cells
-        rotated_cols = IntVariable("rotated_cols", 1, n - 1)
+        rotated_cols = Variable("rotated_cols", IntType(1, n - 1))
         rotate_row_right.add_effect(card_at(x)[r][rotated_cols], True, condition=card_at(x)[r][rotated_cols - 1],
                                     forall=[rotated_cols, x])
         rotate_row_right.add_effect(card_at(x)[r][rotated_cols], False, condition=card_at(x)[r][rotated_cols],

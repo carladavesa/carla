@@ -6,10 +6,9 @@ Example:
 
 import os
 from typing import Dict, Optional
-from unified_planning.model import Object, IntVariable, Variable, Axiom
+from unified_planning.model import Object, Variable, Axiom
 from unified_planning.shortcuts import (
     ArrayType,
-    Equals,
     Fluent,
     Int,
     IntType,
@@ -131,8 +130,8 @@ class PuzznicDomain(Domain):
         # --- Axioms ---
         axiom_falling = Axiom('axiom_falling')
         axiom_falling.set_head(falling_flag)
-        i = IntVariable('i', 1, rows - 1)
-        j = IntVariable('j', 0, columns - 1)
+        i = Variable('i', IntType(1, rows - 1))
+        j = Variable('j', IntType(0, columns - 1))
         q = Variable('q', Pattern)
         axiom_falling.add_body_condition(Exists(
             And(
@@ -144,14 +143,14 @@ class PuzznicDomain(Domain):
 
         axiom_matching = Axiom('axiom_matching')
         axiom_matching.set_head(matching_flag)
-        i = IntVariable('i', 0, rows - 1)
-        j = IntVariable('j', 0, columns - 2)
+        i = Variable('i', IntType(0, rows - 1))
+        j = Variable('j', IntType(0, columns - 2))
         p = Variable('p', Pattern)
         matching_horizontal = Exists(
             And(patterned(p)[i][j], patterned(p)[i][j + 1]), i, j, p
         )
-        i = IntVariable('i', 0, rows - 2)
-        j = IntVariable('j', 0, columns - 1)
+        i = Variable('i', IntType(0, rows - 2))
+        j = Variable('j', IntType(0, columns - 1))
         p = Variable('p', Pattern)
         matching_vertical = Exists(
             And(patterned(p)[i][j], patterned(p)[i + 1][j]), i, j, p
@@ -192,8 +191,8 @@ class PuzznicDomain(Domain):
         matching_blocks = InstantaneousAction('matching_blocks')
         matching_blocks.add_precondition(Not(falling_flag))
         matching_blocks.add_precondition(matching_flag)
-        i = IntVariable('i', 0, rows - 1)
-        j = IntVariable('j', 0, columns - 1)
+        i = Variable('i', IntType(0, rows - 1))
+        j = Variable('j', IntType(0, columns - 1))
         p = Variable('p', Pattern)
         matching_blocks.add_effect(patterned(p)[i][j], False, condition=And(
             patterned(p)[i][j],

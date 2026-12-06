@@ -16,21 +16,33 @@
 
 from fractions import Fraction
 from collections import OrderedDict
-from typing import Dict, Iterable, List, Optional, FrozenSet, Tuple, Union, cast
+from typing import (
+    AbstractSet,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    FrozenSet,
+    Tuple,
+    Union,
+    cast,
+)
 import unified_planning as up
 import unified_planning.environment
 from unified_planning.exceptions import UPUnreachableCodeError
 import unified_planning.model.walkers as walkers
 from unified_planning.model.fnode import FNode
-from unified_planning.model.types import _UserType
+from unified_planning.model.types import _IntType, _UserType
 import unified_planning.model.operators as op
 
 
 # One argument-position pattern of a recorded effect target, as classified by
 # `_EffectTargetIndex._arg_spec`: `("const", fnode)` matches only that one constant argument,
-# `("type", type)` matches any argument whose type is compatible with `type` (an action parameter
-# or a forall-bound variable's type), and `("wild", None)` matches anything (a nested expression
-# or object-fluent call the index can't otherwise classify).
+# `("objs", frozenset)` matches only the objects in that set (an action parameter restricted by
+# a static precondition, see `_EffectTargetIndex._parameter_restrictions`), `("type", type)`
+# matches any argument whose type is compatible with `type` (any other action parameter, or a
+# forall-bound variable's type), and `("wild", None)` matches anything (a nested expression or
+# object-fluent call the index can't otherwise classify).
 _ArgSpec = Tuple[str, object]
 
 
@@ -47,6 +59,17 @@ class _EffectTargetIndex:
     target (one spec per argument position, see `_ArgSpec`) and checking a candidate ground atom
     against every recorded pattern of the same fluent.
 
+    A parameter argument is narrowed from its type to the objects its transition's static
+    preconditions allow (see `_parameter_restrictions`): in
+    `pour(?b, ?c, ?e) pre: (empty-colour ?e) eff: (colour-below ?b ?c ?e)`, with `empty-colour`
+    static and true only for `empty`, the effect can only ever write `colour-below(_, _, empty)`,
+    so `colour-below(b, c, c1)` for any other `c1` keeps its initial value. This is sound because
+    a static atom never changes: a grounding of the transition whose static precondition is
+    false initially is false forever, so that grounding never fires and never writes anything.
+    A durative action is narrowed only by its conditions on intervals that are never empty (see
+    `unified_planning.model.timing.is_never_empty`): a condition on an interval that might be
+    empty might never be checked, so it does not stop a grounding from firing.
+
     Argument positions are checked independently of each other, so a correlation between two
     parameters of the same effect (e.g. an effect that only ever fires when two of an action's
     parameters happen to be equal) is invisible to this index -- which only ever makes `may_write`
@@ -57,40 +80,161 @@ class _EffectTargetIndex:
     time must not be modified afterwards, or this index's answers (and its cache) become stale.
     """
 
-    def __init__(self, problem: "up.model.problem.Problem"):
+    def __init__(
+        self,
+        problem: "up.model.problem.Problem",
+        static_fluents: AbstractSet["up.model.fluent.Fluent"],
+    ):
+        """
+        :param problem: The problem whose effect targets are indexed.
+        :param static_fluents: `problem.get_static_fluents()`, passed in by the caller that
+            already computed it.
+        """
+        self._problem = problem
+        self._static_fluents = static_fluents
+        # Built on first use by `_true_arg_tuples`.
+        self._true_args_by_fluent: Optional[
+            Dict["up.model.fluent.Fluent", List[Tuple[FNode, ...]]]
+        ] = None
         self._patterns: Dict["up.model.fluent.Fluent", List[Tuple[_ArgSpec, ...]]] = {}
         self._may_write_cache: Dict[FNode, bool] = {}
         for a in problem.actions:
             self._scan_action(a)
         for ev in problem.events:
-            self._scan_effects(ev.effects)
-            self._scan_simulated_effects(ev.simulated_effect)
+            restrictions = self._parameter_restrictions(ev.preconditions)
+            self._scan_effects(ev.effects, restrictions)
+            self._scan_simulated_effects(ev.simulated_effect, restrictions)
         for pro in problem.processes:
-            self._scan_effects(pro.effects)
+            restrictions = self._parameter_restrictions(pro.preconditions)
+            self._scan_effects(pro.effects, restrictions)
         for effs in problem.timed_effects.values():
-            self._scan_effects(effs)
+            self._scan_effects(effs, {})
 
     def _scan_action(self, a: "up.model.action.Action"):
         if isinstance(a, up.model.action.InstantaneousAction):
-            self._scan_effects(a.effects)
-            self._scan_simulated_effects(a.simulated_effect)
+            restrictions = self._parameter_restrictions(a.preconditions)
+            self._scan_effects(a.effects, restrictions)
+            self._scan_simulated_effects(a.simulated_effect, restrictions)
         elif isinstance(a, up.model.action.DurativeAction):
+            # A static atom has the same value at every timing, so a condition on it restricts
+            # the action's parameters wherever in the action it is checked -- but only on an
+            # interval that is never empty: a condition on an interval that might be empty
+            # (e.g. `(start + 1, end - 1)` with a duration in `[1, 3]`) might never be checked,
+            # so a grounding violating it can still fire and write its effects.
+            restrictions = self._parameter_restrictions(
+                [
+                    c
+                    for interval, conds in a.conditions.items()
+                    if up.model.timing.is_never_empty(interval, a.duration)
+                    for c in conds
+                ]
+            )
             for effs in a.effects.values():
-                self._scan_effects(effs)
+                self._scan_effects(effs, restrictions)
             for effs in a.continuous_effects.values():
-                self._scan_effects(effs)
+                self._scan_effects(effs, restrictions)
             for se in a.simulated_effects.values():
-                self._scan_simulated_effects(se)
+                self._scan_simulated_effects(se, restrictions)
         else:
             raise NotImplementedError(
                 f"_EffectTargetIndex does not know how to scan the effects of {type(a)}"
             )
 
-    def _scan_effects(self, effects: Iterable["up.model.effect.Effect"]):
-        for e in effects:
-            self._record_target(e.fluent)
+    def _true_arg_tuples(
+        self, fluent: "up.model.fluent.Fluent"
+    ) -> List[Tuple[FNode, ...]]:
+        """The argument tuples for which `fluent`, a static boolean fluent whose default is not
+        `True`, is true initially: exactly its explicitly-true groundings, since every other
+        grounding is false or has no value (the same semantics as the grounder's
+        `GrounderHelper._fluent_true_arg_tuples`). One pass over the explicit initial values,
+        on first use, groups them for every fluent.
 
-    def _scan_simulated_effects(self, se: Optional["up.model.effect.SimulatedEffect"]):
+        A grounding with no value (no default, never set) counts as not true here, so a
+        transition needing it never fires, although `walk_fluent_exp` leaves the atom itself
+        symbolic rather than folding it. That is sound because nothing treats an undefined
+        boolean as true: the grounder prunes such groundings the same way, PDDL is closed-world,
+        and `SequentialSimulator` reports the transition as not applicable. A grounding that
+        reaches the grounder anyway (e.g. from a `grounding_actions_map`) keeps a precondition
+        no state can satisfy, and the atoms it writes still fold to their initial values."""
+        if self._true_args_by_fluent is None:
+            self._true_args_by_fluent = {}
+            for key, value in self._problem.explicit_initial_values.items():
+                if value.is_true() and key.fluent() in self._static_fluents:
+                    self._true_args_by_fluent.setdefault(key.fluent(), []).append(
+                        tuple(key.args)
+                    )
+        return self._true_args_by_fluent.get(fluent, [])
+
+    def _parameter_restrictions(
+        self, conditions: Iterable[FNode]
+    ) -> Dict["up.model.parameter.Parameter", FrozenSet[FNode]]:
+        """For each transition parameter that some usable static condition mentions, the
+        objects it can take in a grounding whose static conditions all hold initially.
+
+        A usable condition is a top-level conjunct of `conditions` (nested `And`s flattened)
+        that is a positive fluent expression of a schema-static boolean fluent whose default is
+        not `True`. Each parameter at one of its argument positions gets the projection of that
+        fluent's true tuples onto the position, keeping only tuples that agree with the
+        expression's constant arguments and that repeat the same object wherever the parameter
+        repeats. Several usable conditions on one parameter are intersected. Conditions under a
+        `Not`/`Or`/quantifier, or on a default-`True` fluent, restrict nothing (the parameter
+        keeps its type, as without this narrowing).
+        """
+        restrictions: Dict["up.model.parameter.Parameter", FrozenSet[FNode]] = {}
+        stack = list(conditions)
+        while stack:
+            c = stack.pop()
+            if c.is_and():
+                stack.extend(c.args)
+                continue
+            if not c.is_fluent_exp():
+                continue
+            fluent = c.fluent()
+            if fluent not in self._static_fluents or not fluent.type.is_bool_type():
+                continue
+            default = self._problem.fluents_defaults.get(fluent, None)
+            if default is not None and default.is_true():
+                continue
+            positions: Dict["up.model.parameter.Parameter", List[int]] = {}
+            constants: List[Tuple[int, FNode]] = []
+            for i, arg in enumerate(c.args):
+                if arg.is_parameter_exp():
+                    positions.setdefault(arg.parameter(), []).append(i)
+                elif arg.is_constant():
+                    constants.append((i, arg))
+            if not positions:
+                continue
+            rows = [
+                row
+                for row in self._true_arg_tuples(fluent)
+                if all(row[i] == k for i, k in constants)
+            ]
+            for param, idxs in positions.items():
+                allowed = frozenset(
+                    row[idxs[0]]
+                    for row in rows
+                    if all(row[j] == row[idxs[0]] for j in idxs[1:])
+                    and param.type.is_compatible(row[idxs[0]].type)
+                )
+                previous = restrictions.get(param, None)
+                restrictions[param] = (
+                    allowed if previous is None else previous & allowed
+                )
+        return restrictions
+
+    def _scan_effects(
+        self,
+        effects: Iterable["up.model.effect.Effect"],
+        restrictions: Dict["up.model.parameter.Parameter", FrozenSet[FNode]],
+    ):
+        for e in effects:
+            self._record_target(e.fluent, restrictions)
+
+    def _scan_simulated_effects(
+        self,
+        se: Optional["up.model.effect.SimulatedEffect"],
+        restrictions: Dict["up.model.parameter.Parameter", FrozenSet[FNode]],
+    ):
         if se is None:
             return
         # SimulatedEffect.fluents entries are, by construction, plain fluent expressions whose
@@ -99,22 +243,32 @@ class _EffectTargetIndex:
         # forall-quantified), so they fit the same per-position classification as a regular
         # effect target and need no separate handling.
         for f in se.fluents:
-            self._record_target(f)
+            self._record_target(f, restrictions)
 
-    def _record_target(self, target: FNode):
+    def _record_target(
+        self,
+        target: FNode,
+        restrictions: Dict["up.model.parameter.Parameter", FrozenSet[FNode]],
+    ):
         if target.is_dot():
             # Multi-agent effect target: unwrap the `Dot` to the underlying fluent expression --
             # see UntimedEffectMixin.add_effect, which accepts `fluent_exp.is_dot()`.
             target = target.arg(0)
         fluent = target.fluent()
-        pattern = tuple(self._arg_spec(arg) for arg in target.args)
+        pattern = tuple(self._arg_spec(arg, restrictions) for arg in target.args)
         self._patterns.setdefault(fluent, []).append(pattern)
 
     @staticmethod
-    def _arg_spec(arg: FNode) -> _ArgSpec:
+    def _arg_spec(
+        arg: FNode,
+        restrictions: Dict["up.model.parameter.Parameter", FrozenSet[FNode]],
+    ) -> _ArgSpec:
         if arg.is_constant():
             return ("const", arg)
         if arg.is_parameter_exp():
+            allowed = restrictions.get(arg.parameter(), None)
+            if allowed is not None:
+                return ("objs", allowed)
             return ("type", arg.parameter().type)
         if arg.is_variable_exp():
             return ("type", arg.variable().type)
@@ -146,6 +300,8 @@ class _EffectTargetIndex:
             return True
         if kind == "const":
             return arg == payload
+        if kind == "objs":
+            return arg in cast(FrozenSet[FNode], payload)
         assert kind == "type"
         return cast("up.model.types.Type", payload).is_compatible(arg.type)
 
@@ -198,7 +354,7 @@ class Simplifier(walkers.dag.DagWalker):
             and isinstance(problem, up.model.problem.Problem)
             and not isinstance(problem, up.model.contingent.ContingentProblem)
         ):
-            self._effect_target_index = _EffectTargetIndex(problem)
+            self._effect_target_index = _EffectTargetIndex(problem, self.static_fluents)
 
     def _number_to_fnode(self, value: Union[int, float, Fraction]) -> FNode:
         if isinstance(value, int):
@@ -217,6 +373,57 @@ class Simplifier(walkers.dag.DagWalker):
         :return: The simplified expression.
         """
         return self.walk(expression)
+
+    def _get_children(self, expression: FNode):
+        if expression.is_variable_exp():
+            variable = expression.variable()
+            return tuple(
+                bound
+                for bound in (variable.lower_bound, variable.upper_bound)
+                if bound is not None
+            )
+        if expression.is_exists() or expression.is_forall():
+            return list(expression.args) + [
+                self.manager.auto_promote(variable)[0]
+                for variable in expression.variables()
+            ]
+        return expression.args
+
+    def _get_quantifier_variables(
+        self, args: List[FNode]
+    ) -> Tuple["up.model.Variable", ...]:
+        free_vars = self.environment.free_vars_oracle.get_free_variables(args[0])
+        for arg in args[1:]:
+            if arg.is_variable_exp() and arg.type.is_int_type():
+                # Keep integer domains even if the body no longer uses the
+                # variable, together with dependencies needed by their bounds.
+                free_vars |= self.environment.free_vars_oracle.get_free_variables(arg)
+        variables = (arg.variable() for arg in args[1:])
+        return tuple(variable for variable in variables if variable in free_vars)
+
+    def _has_empty_integer_domain(
+        self, variables: Iterable["up.model.Variable"]
+    ) -> bool:
+        for variable in variables:
+            if not variable.type.is_int_type():
+                continue
+            typename = cast(_IntType, variable.type)
+            lower, upper = typename.lower_bound, typename.upper_bound
+            if (
+                variable.lower_bound is not None
+                and variable.lower_bound.is_int_constant()
+            ):
+                bound = variable.lower_bound.int_constant_value()
+                lower = bound if lower is None else max(lower, bound)
+            if (
+                variable.upper_bound is not None
+                and variable.upper_bound.is_int_constant()
+            ):
+                bound = variable.upper_bound.int_constant_value()
+                upper = bound if upper is None else min(upper, bound)
+            if lower is not None and upper is not None and lower > upper:
+                return True
+        return False
 
     def walk_and(self, expression: FNode, args: List[FNode]) -> FNode:
         if len(args) == 2 and args[0] == args[1]:
@@ -332,11 +539,13 @@ class Simplifier(walkers.dag.DagWalker):
             return self.manager.Implies(sl, sr)
 
     def walk_exists(self, expression: FNode, args: List[FNode]) -> FNode:
-        assert len(args) == 1
-        free_vars: FrozenSet[Union["up.model.Variable", "up.model.IntVariable"]] = (
-            self.environment.free_vars_oracle.get_free_variables(args[0])
-        )
-        vars = set(var for var in expression.variables() if var in free_vars)
+        variables = self._get_quantifier_variables(args)
+        if self._has_empty_integer_domain(variables):
+            return self.manager.FALSE()
+        # Eliminating an integer variable through equality must also preserve  its domain and any bounds that depend on it
+        if any(v.type.is_int_type() for v in variables):
+            return self.manager.Exists(args[0], *variables)
+        vars = set(variables)
         # Here we check if the arg is in the form:
         # phi(l_i) and l_i == x with phi and x general formulae and l_i a variable
         # bounded to this Exists.
@@ -378,11 +587,9 @@ class Simplifier(walkers.dag.DagWalker):
             return new_arg
 
     def walk_forall(self, expression: FNode, args: List[FNode]) -> FNode:
-        assert len(args) == 1
-        free_vars: FrozenSet[Union["up.model.Variable", "up.model.IntVariable"]] = (
-            self.environment.free_vars_oracle.get_free_variables(args[0])
-        )
-        vars = tuple(var for var in expression.variables() if var in free_vars)
+        vars = self._get_quantifier_variables(args)
+        if self._has_empty_integer_domain(vars):
+            return self.manager.TRUE()
         if len(vars) == 0:
             return args[0]
         return self.manager.Forall(args[0], *vars)
@@ -507,7 +714,7 @@ class Simplifier(walkers.dag.DagWalker):
         new_exp = self.manager.InterpretedFunctionExp(
             expression.interpreted_function(), tuple(args)
         )
-        newlist: List[object] = []
+        newlist = []
         for a in args:
             if not a.is_constant():
                 return new_exp
@@ -781,11 +988,26 @@ class Simplifier(walkers.dag.DagWalker):
             return self.manager.Div(left, right)
         return self._number_to_fnode(value)
 
+    def walk_variable_exp(self, expression: FNode, args: List[FNode]) -> FNode:
+        variable = expression.variable()
+        bounds = iter(args)
+        lower = next(bounds) if variable.lower_bound is not None else None
+        upper = next(bounds) if variable.upper_bound is not None else None
+        if lower == variable.lower_bound and upper == variable.upper_bound:
+            return expression
+        return self.manager.VariableExp(
+            up.model.Variable(
+                variable.name,
+                variable.type,
+                variable.environment,
+                lower_bound=lower,
+                upper_bound=upper,
+            )
+        )
+
     @walkers.handles(op.CONSTANTS)
     @walkers.handles(
         op.OperatorKind.PARAM_EXP,
-        op.OperatorKind.VARIABLE_EXP,
-        op.OperatorKind.INT_VARIABLE_EXP,
         op.OperatorKind.OBJECT_EXP,
         op.OperatorKind.TIMING_EXP,
         op.OperatorKind.PRESENT_EXP,

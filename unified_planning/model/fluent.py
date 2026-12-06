@@ -135,7 +135,7 @@ class Fluent:
         index: Union[
             "up.model.parameter.Parameter",
             "up.model.fnode.FNode",
-            "up.model.int_variable.IntVariable",
+            "up.model.variable.Variable",
             int,
         ],
     ):

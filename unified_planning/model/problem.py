@@ -535,9 +535,7 @@ class Problem(  # type: ignore[misc]
         fluent: Union["up.model.fnode.FNode", "up.model.fluent.Fluent"],
         value: "up.model.expression.Expression",
         condition: "up.model.expression.BoolExpression" = True,
-        forall: Iterable[
-            Union["up.model.variable.Variable", "up.model.int_variable.IntVariable"]
-        ] = tuple(),
+        forall: Iterable["up.model.variable.Variable"] = tuple(),
     ):
         """
         Adds the given `timed effect` to the `Problem`; a `timed effect` is an :class:`~unified_planning.model.Effect` applied at a fixed time.
@@ -575,9 +573,7 @@ class Problem(  # type: ignore[misc]
         fluent: Union["up.model.fnode.FNode", "up.model.fluent.Fluent"],
         value: "up.model.expression.Expression",
         condition: "up.model.expression.BoolExpression" = True,
-        forall: Iterable[
-            Union["up.model.variable.Variable", "up.model.int_variable.IntVariable"]
-        ] = tuple(),
+        forall: Iterable["up.model.variable.Variable"] = tuple(),
     ):
         """
         Adds the given `timed increase effect` to the `Problem`; a `timed effect` is an :class:`~unified_planning.model.Effect` applied at a fixed time.
@@ -619,9 +615,7 @@ class Problem(  # type: ignore[misc]
         fluent: Union["up.model.fnode.FNode", "up.model.fluent.Fluent"],
         value: "up.model.expression.Expression",
         condition: "up.model.expression.BoolExpression" = True,
-        forall: Iterable[
-            Union["up.model.variable.Variable", "up.model.int_variable.IntVariable"]
-        ] = tuple(),
+        forall: Iterable["up.model.variable.Variable"] = tuple(),
     ):
         """
         Adds the given timed decrease effect to the problem; a `timed effect` is an :class:`~unified_planning.model.Effect` applied at a fixed time.
@@ -1019,8 +1013,8 @@ class _KindFactory:
             if t.is_int_type() or t.is_real_type():
                 self.kind.unset_problem_type("SIMPLE_NUMERIC_PLANNING")
         if e.is_forall():
-            if any(isinstance(f, up.model.int_variable.IntVariable) for f in e.forall):
-                self.kind.set_conditions_kind("INT_VARIABLES")
+            if any(v.type.is_int_type() for v in e.forall):
+                self.kind.set_effects_kind("INT_VARIABLES_IN_EFFECTS")
             self.kind.set_effects_kind("FORALL_EFFECTS")
             for v in e.forall:
                 self.update_problem_kind_type(v.type)
@@ -1126,13 +1120,8 @@ class _KindFactory:
                 )
 
     def _has_int_vars(self, exp: "up.model.fnode.FNode"):
-        if exp.is_int_variable_exp():
-            return True
         if exp.is_forall() or exp.is_exists():
-            if any(
-                isinstance(f, up.model.int_variable.IntVariable)
-                for f in exp.variables()
-            ):
+            if any(v.type.is_int_type() for v in exp.variables()):
                 return True
         return any(self._has_int_vars(arg) for arg in exp.args)
 
@@ -1156,7 +1145,7 @@ class _KindFactory:
         if OperatorKind.FORALL in ops:
             self.kind.set_conditions_kind("UNIVERSAL_CONDITIONS")
         if self._has_int_vars(exp):
-            self.kind.set_conditions_kind("INT_VARIABLES")
+            self.kind.set_conditions_kind("INT_VARIABLES_IN_CONDITIONS")
         if OperatorKind.INTERPRETED_FUNCTION_EXP in ops:
             self.kind.unset_problem_type("SIMPLE_NUMERIC_PLANNING")
             self.kind.set_conditions_kind("INTERPRETED_FUNCTIONS_IN_CONDITIONS")

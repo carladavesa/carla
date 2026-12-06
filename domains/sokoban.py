@@ -8,7 +8,7 @@ Example:
 """
 import os
 from typing import Dict, Optional
-from unified_planning.model import Action, Expression, Object, IntVariable, Variable
+from unified_planning.model import Object
 from unified_planning.shortcuts import (
     ArrayType,
     Fluent,
@@ -16,7 +16,7 @@ from unified_planning.shortcuts import (
     IntType,
     InstantaneousAction,
     MinimizeActionCosts,
-    Problem, UserType, Not, Forall, And, Equals, BoolType,
+    Problem, UserType, Not, BoolType,
 )
 
 from domains.base import Domain

@@ -7,7 +7,7 @@ Example:
   python run.py --domain plotting --compilation uti --solving fast-downward
 """
 from typing import Dict, Optional
-from unified_planning.model import Action, Expression, Object, IntVariable, Variable
+from unified_planning.model import Action, Expression, Object, Variable
 from unified_planning.shortcuts import (
     ArrayType,
     Equals,
@@ -16,7 +16,7 @@ from unified_planning.shortcuts import (
     IntType,
     InstantaneousAction,
     MinimizeActionCosts,
-    Problem, UserType, Minus, Plus, LE, GE, Count, Not, Exists, Forall, LT, Or, And, GT,
+    Problem, UserType, LE, Count, Not, Exists, Forall, LT, Or, And, GT,
 )
 
 from domains.base import Domain
@@ -185,14 +185,14 @@ class PlottingDomain(Domain):
         # next block is never p, N nor W
         shoot_partial_row.add_precondition(And(
             Not(Equals(blocks[r][l + 1], p)), Not(Equals(blocks[r][l + 1], N)), Not(Equals(blocks[r][l + 1], W))))
-        b = IntVariable('b', 0, l)
+        b = Variable('b', IntType(), 0, l)
         shoot_partial_row.add_precondition(Forall(Or(Equals(blocks[r][b], p), Equals(blocks[r][b], N)), b))
         shoot_partial_row.add_precondition(Exists(Equals(blocks[r][b], p), b))
 
         shoot_partial_row.add_effect(hand, blocks[r][l + 1])
         shoot_partial_row.add_effect(blocks[r][l + 1], p)
         shoot_partial_row.add_effect(blocks[0][b], N, forall=[b])
-        a = IntVariable('a', 1, r)
+        a = Variable('a', IntType(), 1, r)
         shoot_partial_row.add_effect(blocks[a][b], blocks[a - 1][b], forall=[a, b])
 
 
@@ -206,7 +206,7 @@ class PlottingDomain(Domain):
         shoot_column.add_precondition(Or(Equals(hand, p), Equals(hand, W)))
         shoot_column.add_precondition(Or(Equals(l, lr), And(
             Not(Equals(blocks[l + 1][c], p)), Not(Equals(blocks[l + 1][c], N)), Not(Equals(blocks[l + 1][c], W)))))
-        b = IntVariable('b', 0, l)
+        b = Variable('b', IntType(), 0, l)
         shoot_column.add_precondition(Forall(Or(Equals(blocks[b][c], p), Equals(blocks[b][c], N)), b))
         shoot_column.add_precondition(Exists(Equals(blocks[b][c], p), b))
 
@@ -225,9 +225,9 @@ class PlottingDomain(Domain):
         shoot_row_and_column.add_precondition(Not(Equals(p, N)))
         shoot_row_and_column.add_precondition(Not(Equals(p, W)))
         shoot_row_and_column.add_precondition(Or(Equals(hand, p), Equals(hand, W)))
-        c = IntVariable('c', 0, lc)
+        c = Variable('c', IntType(0, lc))
         shoot_row_and_column.add_precondition(Forall(Or(Equals(blocks[r][c], p), Equals(blocks[r][c], N)), c))
-        b = IntVariable('b', r + 1, l)
+        b = Variable('b', IntType(), r + 1, l)
         shoot_row_and_column.add_precondition(Forall(Or(Equals(blocks[b][lc], p), Equals(blocks[b][lc], N)), b))
         shoot_row_and_column.add_precondition(Or(
             Exists(Equals(blocks[r][c], p), c),
@@ -239,13 +239,13 @@ class PlottingDomain(Domain):
         shoot_row_and_column.add_effect(blocks[l + 1][lc], p, LT(l, lr))
         shoot_row_and_column.add_effect(hand, blocks[l + 1][lc], LT(l, lr))
         shoot_row_and_column.add_effect(hand, p, Equals(l, lr))
-        a = IntVariable('a', 1, r)
-        c = IntVariable('c', 0, lc - 1)
+        a = Variable('a', IntType(), 1, r)
+        c = Variable('c', IntType(0, lc - 1))
         shoot_row_and_column.add_effect(blocks[0][c], N, forall=[c])
         shoot_row_and_column.add_effect(blocks[a][c], blocks[a - 1][c], forall=[a, c])
-        b = IntVariable('b', 0, r - 1)
+        b = Variable('b', IntType(), 0, r - 1)
         shoot_row_and_column.add_effect(blocks[l - b][lc], blocks[b][lc], forall=[b])
-        x = IntVariable('x', 0, l - r)
+        x = Variable('x', IntType(), 0, l - r)
         shoot_row_and_column.add_effect(blocks[x][lc], N, forall=[x])
 
 
@@ -255,7 +255,7 @@ class PlottingDomain(Domain):
         shoot_only_full_row.add_precondition(Not(Equals(p, N)))
         shoot_only_full_row.add_precondition(Not(Equals(p, W)))
         shoot_only_full_row.add_precondition(Or(Equals(hand, p), Equals(hand, W)))
-        c = IntVariable('c', 0, lc)
+        c = Variable('c',  IntType(0, lc))
         shoot_only_full_row.add_precondition(Forall(Or(Equals(blocks[r][c], p), Equals(blocks[r][c], N)), c))
         shoot_only_full_row.add_precondition(Exists(Equals(blocks[r][c], p), c))
         shoot_only_full_row.add_precondition(Or(Equals(r, lr), And(
@@ -265,8 +265,8 @@ class PlottingDomain(Domain):
         shoot_only_full_row.add_effect(blocks[r + 1][lc], p, LT(r, lr))
         shoot_only_full_row.add_effect(hand, blocks[r + 1][lc], LT(r, lr))
         shoot_only_full_row.add_effect(hand, p, Equals(r, lr))
-        a = IntVariable('a', 1, r)
-        c = IntVariable('c', 0, lc)
+        a = Variable('a', IntType(),1, r)
+        c = Variable('c', IntType(0, lc))
         shoot_only_full_row.add_effect(blocks[0][c], N, forall=[c])
         shoot_only_full_row.add_effect(blocks[a][c], blocks[a - 1][c], forall=[a, c])
 
