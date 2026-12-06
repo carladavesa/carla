@@ -1,10 +1,10 @@
 (define (domain pancake-sorting)
     (:requirements :typing :adl :action-costs)
-    (:types tile position)
+    (:types pancake position)
     (:predicates
-        (at ?t - tile ?p - position)
+        (at ?t - pancake ?p - position)
         (lte ?p1 ?p2 - position)
-        (flipat ?p1 ?p2 ?p)
+        (swap ?f ?p ?pnext - position)
     )
 
     (:functions
@@ -12,15 +12,15 @@
     )
 
     (:action flip
-        :parameters (?pala - position)
+        :parameters (?f - position)
         :precondition ()
         :effect (and
-            (forall (?p ?pnext - position ?t ?tnext - tile)
+            (forall (?p ?pnext - position ?pc ?pcnext - pancake)
                 (when (and
-                    (lte ?p ?pala)
+                    (lte ?p ?f)
                     (not (= ?p ?pnext))
                     (at ?t ?p)
-                    (flipat ?pala ?p ?pnext)
+                    (swap ?f ?p ?pnext)
                     (at ?tnext ?pnext))
                     (and
                         (not (at ?t ?p))
