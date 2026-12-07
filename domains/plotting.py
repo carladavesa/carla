@@ -146,17 +146,17 @@ class PlottingDomain(Domain):
         Y = Object('Y', Colour)  # BLACK
         O = Object('O', Colour)  # ORANGE
         V = Object('V', Colour)  # VIOLET
-        W = Object('W', Colour)  # WILDCARD
-        N = Object('N', Colour)  # NONE
-        colour_by_symbol = {'R': R, 'B': B, 'G': G, 'Y': Y, 'O': O, 'V': V, 'W': W, 'N': N}
-        problem.add_objects([W, N])
+        wildcard = Object('wildcard', Colour)
+        null = Object('null', Colour)  # no block
+        colour_by_symbol = {'R': R, 'B': B, 'G': G, 'Y': Y, 'O': O, 'V': V, 'W': wildcard, 'N': null}
+        problem.add_objects([wildcard, null])
 
         initial_blocks = []
         for i in instance:
             inside = []
             for j in i:
                 colour_obj = colour_by_symbol[j]
-                if not problem.has_object(j):
+                if not problem.has_object(colour_obj.name):
                     problem.add_object(colour_obj)
                 inside.append(colour_obj)
             initial_blocks.append(inside)
@@ -168,8 +168,8 @@ class PlottingDomain(Domain):
 
         blocks = Fluent('blocks', ArrayType(rows, ArrayType(columns, Colour)))
         hand = Fluent('hand', Colour)
-        problem.add_fluent(blocks, default_initial_value=N)
-        problem.add_fluent(hand, default_initial_value=W)
+        problem.add_fluent(blocks, default_initial_value=null)
+        problem.add_fluent(hand, default_initial_value=wildcard)
         problem.set_initial_value(blocks, initial_blocks)
 
         # --- Actions ---
@@ -179,19 +179,19 @@ class PlottingDomain(Domain):
         r = shoot_partial_row.parameter('r')
         l = shoot_partial_row.parameter('l')
 
-        shoot_partial_row.add_precondition(Not(Equals(p, N)))
-        shoot_partial_row.add_precondition(Not(Equals(p, W)))
-        shoot_partial_row.add_precondition(Or(Equals(hand, p), Equals(hand, W)))
-        # next block is never p, N nor W
+        shoot_partial_row.add_precondition(Not(Equals(p, null)))
+        shoot_partial_row.add_precondition(Not(Equals(p, wildcard)))
+        shoot_partial_row.add_precondition(Or(Equals(hand, p), Equals(hand, wildcard)))
+        # next block is never p, null nor wildcard
         shoot_partial_row.add_precondition(And(
-            Not(Equals(blocks[r][l + 1], p)), Not(Equals(blocks[r][l + 1], N)), Not(Equals(blocks[r][l + 1], W))))
+            Not(Equals(blocks[r][l + 1], p)), Not(Equals(blocks[r][l + 1], null)), Not(Equals(blocks[r][l + 1], wildcard))))
         b = Variable('b', IntType(), lower_bound=0, upper_bound=l)
-        shoot_partial_row.add_precondition(Forall(Or(Equals(blocks[r][b], p), Equals(blocks[r][b], N)), b))
+        shoot_partial_row.add_precondition(Forall(Or(Equals(blocks[r][b], p), Equals(blocks[r][b], null)), b))
         shoot_partial_row.add_precondition(Exists(Equals(blocks[r][b], p), b))
 
         shoot_partial_row.add_effect(hand, blocks[r][l + 1])
         shoot_partial_row.add_effect(blocks[r][l + 1], p)
-        shoot_partial_row.add_effect(blocks[0][b], N, forall=[b])
+        shoot_partial_row.add_effect(blocks[0][b], null, forall=[b])
         a = Variable('a', IntType(), lower_bound=1, upper_bound=r)
         shoot_partial_row.add_effect(blocks[a][b], blocks[a - 1][b], forall=[a, b])
 
@@ -201,19 +201,19 @@ class PlottingDomain(Domain):
         p = shoot_column.parameter('p')
         c = shoot_column.parameter('c')
         l = shoot_column.parameter('l')
-        shoot_column.add_precondition(Not(Equals(p, N)))
-        shoot_column.add_precondition(Not(Equals(p, W)))
-        shoot_column.add_precondition(Or(Equals(hand, p), Equals(hand, W)))
+        shoot_column.add_precondition(Not(Equals(p, null)))
+        shoot_column.add_precondition(Not(Equals(p, wildcard)))
+        shoot_column.add_precondition(Or(Equals(hand, p), Equals(hand, wildcard)))
         shoot_column.add_precondition(Or(Equals(l, lr), And(
-            Not(Equals(blocks[l + 1][c], p)), Not(Equals(blocks[l + 1][c], N)), Not(Equals(blocks[l + 1][c], W)))))
+            Not(Equals(blocks[l + 1][c], p)), Not(Equals(blocks[l + 1][c], null)), Not(Equals(blocks[l + 1][c], wildcard)))))
         b = Variable('b', IntType(), lower_bound=0, upper_bound=l)
-        shoot_column.add_precondition(Forall(Or(Equals(blocks[b][c], p), Equals(blocks[b][c], N)), b))
+        shoot_column.add_precondition(Forall(Or(Equals(blocks[b][c], p), Equals(blocks[b][c], null)), b))
         shoot_column.add_precondition(Exists(Equals(blocks[b][c], p), b))
 
         shoot_column.add_effect(hand, blocks[l + 1][c], LT(l, lr))
         shoot_column.add_effect(hand, p, Equals(l, lr))
         shoot_column.add_effect(blocks[l + 1][c], p, LT(l, lr))
-        shoot_column.add_effect(blocks[b][c], N, forall=[b])
+        shoot_column.add_effect(blocks[b][c], null, forall=[b])
 
 
         shoot_row_and_column = InstantaneousAction('shoot_row_and_column', p=Colour, r=IntType(0, rows - 2),
@@ -222,44 +222,44 @@ class PlottingDomain(Domain):
         r = shoot_row_and_column.parameter('r')
         l = shoot_row_and_column.parameter('l')
         shoot_row_and_column.add_precondition(GT(l, r))
-        shoot_row_and_column.add_precondition(Not(Equals(p, N)))
-        shoot_row_and_column.add_precondition(Not(Equals(p, W)))
-        shoot_row_and_column.add_precondition(Or(Equals(hand, p), Equals(hand, W)))
+        shoot_row_and_column.add_precondition(Not(Equals(p, null)))
+        shoot_row_and_column.add_precondition(Not(Equals(p, wildcard)))
+        shoot_row_and_column.add_precondition(Or(Equals(hand, p), Equals(hand, wildcard)))
         c = Variable('c', IntType(0, lc))
-        shoot_row_and_column.add_precondition(Forall(Or(Equals(blocks[r][c], p), Equals(blocks[r][c], N)), c))
+        shoot_row_and_column.add_precondition(Forall(Or(Equals(blocks[r][c], p), Equals(blocks[r][c], null)), c))
         b = Variable('b', IntType(), lower_bound=r + 1, upper_bound=l)
-        shoot_row_and_column.add_precondition(Forall(Or(Equals(blocks[b][lc], p), Equals(blocks[b][lc], N)), b))
+        shoot_row_and_column.add_precondition(Forall(Or(Equals(blocks[b][lc], p), Equals(blocks[b][lc], null)), b))
         shoot_row_and_column.add_precondition(Or(
             Exists(Equals(blocks[r][c], p), c),
             Exists(Equals(blocks[b][lc], p), b)
         ))
         shoot_row_and_column.add_precondition(Or(Equals(l, lr), And(Not(Equals(blocks[l + 1][lc], p)),
-                                                                    Not(Equals(blocks[l + 1][lc], N)))))
+                                                                    Not(Equals(blocks[l + 1][lc], null)))))
 
         shoot_row_and_column.add_effect(blocks[l + 1][lc], p, LT(l, lr))
         shoot_row_and_column.add_effect(hand, blocks[l + 1][lc], LT(l, lr))
         shoot_row_and_column.add_effect(hand, p, Equals(l, lr))
         a = Variable('a', IntType(), lower_bound=1, upper_bound=r)
         c = Variable('c', IntType(0, lc - 1))
-        shoot_row_and_column.add_effect(blocks[0][c], N, forall=[c])
+        shoot_row_and_column.add_effect(blocks[0][c], null, forall=[c])
         shoot_row_and_column.add_effect(blocks[a][c], blocks[a - 1][c], forall=[a, c])
         b = Variable('b', IntType(), lower_bound=0, upper_bound=r - 1)
         shoot_row_and_column.add_effect(blocks[l - b][lc], blocks[b][lc], forall=[b])
         x = Variable('x', IntType(), lower_bound=0, upper_bound=l - r)
-        shoot_row_and_column.add_effect(blocks[x][lc], N, forall=[x])
+        shoot_row_and_column.add_effect(blocks[x][lc], null, forall=[x])
 
 
         shoot_only_full_row = InstantaneousAction('shoot_only_full_row', p=Colour, r=IntType(0, rows - 1))
         p = shoot_only_full_row.parameter('p')
         r = shoot_only_full_row.parameter('r')
-        shoot_only_full_row.add_precondition(Not(Equals(p, N)))
-        shoot_only_full_row.add_precondition(Not(Equals(p, W)))
-        shoot_only_full_row.add_precondition(Or(Equals(hand, p), Equals(hand, W)))
+        shoot_only_full_row.add_precondition(Not(Equals(p, null)))
+        shoot_only_full_row.add_precondition(Not(Equals(p, wildcard)))
+        shoot_only_full_row.add_precondition(Or(Equals(hand, p), Equals(hand, wildcard)))
         c = Variable('c',  IntType(0, lc))
-        shoot_only_full_row.add_precondition(Forall(Or(Equals(blocks[r][c], p), Equals(blocks[r][c], N)), c))
+        shoot_only_full_row.add_precondition(Forall(Or(Equals(blocks[r][c], p), Equals(blocks[r][c], null)), c))
         shoot_only_full_row.add_precondition(Exists(Equals(blocks[r][c], p), c))
         shoot_only_full_row.add_precondition(Or(Equals(r, lr), And(
-            Not(Equals(blocks[r + 1][lc], p)), Not(Equals(blocks[r + 1][lc], N)), Not(Equals(blocks[r + 1][lc], W))
+            Not(Equals(blocks[r + 1][lc], p)), Not(Equals(blocks[r + 1][lc], null)), Not(Equals(blocks[r + 1][lc], wildcard))
         )))
 
         shoot_only_full_row.add_effect(blocks[r + 1][lc], p, LT(r, lr))
@@ -267,13 +267,13 @@ class PlottingDomain(Domain):
         shoot_only_full_row.add_effect(hand, p, Equals(r, lr))
         a = Variable('a', IntType(), lower_bound=1, upper_bound=r)
         c = Variable('c', IntType(0, lc))
-        shoot_only_full_row.add_effect(blocks[0][c], N, forall=[c])
+        shoot_only_full_row.add_effect(blocks[0][c], null, forall=[c])
         shoot_only_full_row.add_effect(blocks[a][c], blocks[a - 1][c], forall=[a, c])
 
         problem.add_actions([shoot_partial_row, shoot_column, shoot_row_and_column, shoot_only_full_row])
 
         # --- Goals ---
-        rb = [Not(Equals(blocks[i][j], N)) for i in range(rows) for j in range(columns)]
+        rb = [Not(Equals(blocks[i][j], null)) for i in range(rows) for j in range(columns)]
         problem.add_goal(LE(Count(rb), remaining_blocks))
 
         # --- Costs ---
