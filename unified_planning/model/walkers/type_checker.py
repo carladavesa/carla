@@ -651,6 +651,11 @@ class TypeChecker(walkers.dag.DagWalker):
         if element_type is None or not isinstance(set_type, _SetType):
             return None
         elements_type = set_type.elements_type
+        if elements_type is None:
+            # The empty set: adding gives a set of the element's type
+            if expression.node_type == OperatorKind.SET_ADD:
+                return self.environment.type_manager.SetType(element_type)
+            return set_type
         if element_type == elements_type:
             return set_type
         # Int subtype

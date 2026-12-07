@@ -393,7 +393,7 @@ class ExpressionManager(object):
         :return: The ``SET_ADD`` expression created (returns a new set).
         """
         set_expr, element = self.auto_promote(set_expr, element)
-        if set_expr == self.EMPTY_SET():
+        if set_expr == self.EMPTY_SET() and element.is_constant():
             return self.Set({element})
         return self.create_node(
             node_type=OperatorKind.SET_ADD, args=(set_expr, element)
@@ -950,7 +950,12 @@ class ExpressionManager(object):
             elif isinstance(e, List):
                 elements.append(self._array(e, allow_undefined))
             else:
-                elements.append(self.auto_promote([e])[0])
+                (element,) = self.auto_promote([e])
+                if not element.is_constant():
+                    raise UPExpressionDefinitionError(
+                        f"The elements of an array constant must be constants, but {element} is not."
+                    )
+                elements.append(element)
         return self.create_node(
             node_type=OperatorKind.ARRAY_CONSTANT, args=tuple(), payload=tuple(elements)
         )
@@ -974,6 +979,12 @@ class ExpressionManager(object):
                 adapted_value = tuple(promoted_elements)
         else:
             adapted_value = tuple(self.auto_promote(value))
+
+        for element in adapted_value:
+            if not element.is_constant():
+                raise UPExpressionDefinitionError(
+                    f"The elements of a set constant must be constants, but {element} is not."
+                )
 
         return self.create_node(
             node_type=OperatorKind.SET_CONSTANT, args=tuple(), payload=adapted_value

@@ -819,8 +819,8 @@ class Simplifier(walkers.dag.DagWalker):
     def walk_set_add(self, expression: FNode, args: List[FNode]) -> FNode:
         assert len(args) == 2
         set_expr, element = args[0], args[1]
-        # Adding to empty set
-        if set_expr == self.manager.EMPTY_SET():
+        # Adding a constant to the empty set
+        if set_expr == self.manager.EMPTY_SET() and element.is_constant():
             return self.manager.Set({element})
         # Both constant
         if set_expr.is_constant() and element.is_constant():

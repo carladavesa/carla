@@ -198,3 +198,21 @@ class TestArrayUndefinedPositions(unittest_TestCase):
         # permissive: the precondition is undefined, so the action is dropped
         compiled = self.compile(problem, "permissive")
         self.assertEqual([a.name for a in compiled.actions], ["a"])
+
+    def test_constants_with_non_constant_elements(self):
+        T = UserType("T")
+        o = Object("o", T)
+        action = InstantaneousAction("act", x=T, n=IntType(0, 1))
+        x, n = action.parameter("x"), action.parameter("n")
+        f = Fluent("f", ArrayType(2, IntType(0, 3)))
+        # The elements of array and set constants must be constants
+        with self.assertRaises(UPExpressionDefinitionError):
+            self.em.Array([n, 1])
+        with self.assertRaises(UPExpressionDefinitionError):
+            self.em.Array([f[0], 1])
+        with self.assertRaises(UPExpressionDefinitionError):
+            self.em.Set({x})
+        # Adding a non-constant element to the empty set is not a constant
+        self.assertTrue(self.em.SetAdd(self.em.EMPTY_SET(), x).is_set_add())
+        self.assertEqual(self.em.SetAdd(self.em.EMPTY_SET(), x).type, SetType(T))
+        self.assertEqual(self.em.SetAdd(self.em.EMPTY_SET(), o), self.em.Set({o}))
