@@ -259,7 +259,7 @@ class LabyrinthDomain(Domain):
         x = Variable('x', Card)
         rotate_col_up.add_precondition(Forall(Implies(card_at(x)[all_rows][c], Not(robot_at(x))), all_rows, x))
         # actual rotation of cells
-        rotated_rows = Variable("rotated_rows", 1, n - 1)
+        rotated_rows = Variable("rotated_rows", IntType(1, n - 1))
         rotate_col_up.add_effect(card_at(x)[rotated_rows - 1][c], True, condition=card_at(x)[rotated_rows][c],
                                  forall=[rotated_rows, x])
         rotate_col_up.add_effect(card_at(x)[rotated_rows - 1][c], False, condition=card_at(x)[rotated_rows - 1][c],
