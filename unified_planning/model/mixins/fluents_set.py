@@ -108,7 +108,6 @@ class FluentsSetMixin:
         default_initial_value: Optional[
             Union["ConstantExpression", "ListExpression", "SetExpression"]
         ] = None,
-        undefined_positions: Optional[List[Tuple[int, ...]]] = None,
         **kwargs: "up.model.types.Type",
     ) -> "up.model.fluent.Fluent":
         """Adds the given `fluent` to the `problem`.
@@ -119,10 +118,8 @@ class FluentsSetMixin:
         :param typename: If only the `name` of the `fluent` is given, this is the `fluent's type` (passed to the `Fluent` constructor).
         :param default_initial_value: If provided, defines the default value taken in initial state by
                                       a state variable of this `fluent` that has no explicit value.
-                                      For array fluents, the default is either a whole array or a single element,
-                                      which is copied to every position of the array.
-        :param undefined_positions: If only the `name` is given, array positions excluded from
-                                    the fluent (passed to the `Fluent` constructor).
+                                      For array fluents, the default is either a whole array, which can have undefined
+                                      positions (None), or a single element, which is copied to every position of the array.
         :param kwargs: If only the `name` of the `fluent` is given, these are the `fluent's parameters` (passed to the `Fluent` constructor).
         :return: The `fluent` passed or constructed.
 
@@ -139,7 +136,7 @@ class FluentsSetMixin:
         >>>
         """
         if isinstance(fluent_or_name, up.model.fluent.Fluent):
-            assert len(kwargs) == 0 and typename is None and undefined_positions is None
+            assert len(kwargs) == 0 and typename is None
             fluent = fluent_or_name
             assert fluent.environment == self._env, (
                 "Fluent does not have the same environment of the problem"
@@ -150,7 +147,6 @@ class FluentsSetMixin:
                 typename,
                 None,
                 environment=self.environment,
-                undefined_positions=undefined_positions,
                 **kwargs,
             )
         if self._has_name_method(fluent.name):

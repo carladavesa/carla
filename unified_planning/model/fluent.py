@@ -39,7 +39,6 @@ class Fluent:
             ]
         ] = None,
         environment: Optional[Environment] = None,
-        undefined_positions: Optional[List[Tuple[int, ...]]] = None,
         **kwargs: "up.model.types.Type",
     ):
         self._env = get_environment(environment)
@@ -52,15 +51,6 @@ class Fluent:
             )
             self._typename = typename
         sizes: Optional[Union[int, Tuple[int, ...]]] = None
-        if undefined_positions is not None:
-            assert self._typename.is_array_type(), (
-                "'undefined_positions' parameter is only allowed with ArrayType Fluents."
-            )
-            for position in undefined_positions:
-                assert type(position) == tuple, (
-                    f"Position {position} not in the correct format: tuple"
-                )
-        self._undefined_positions = undefined_positions
         if self._typename.is_array_type():
             assert isinstance(self._typename, _ArrayType)
             sizes = self._typename.size
@@ -107,11 +97,7 @@ class Fluent:
         if self.arity > 0:
             sign_items = [f"{p.name}={str(p.type)}" for p in self.signature]
             sign = f"[{', '.join(sign_items)}]"
-        return (
-            f"{str(self.type)} {self.name}{sign} - excluding: {self.undefined_positions}"
-            if self.undefined_positions is not None
-            else f"{str(self.type)} {self.name}{sign}"
-        )
+        return f"{str(self.type)} {self.name}{sign}"
 
     def __eq__(self, oth: object) -> bool:
         if isinstance(oth, Fluent):
@@ -190,11 +176,6 @@ class Fluent:
     def type(self) -> "up.model.types.Type":
         """Returns the `Fluent` `Type`."""
         return self._typename
-
-    @property
-    def undefined_positions(self) -> Optional[List[Tuple[int, ...]]]:
-        """Returns the `Fluent` `Type`."""
-        return self._undefined_positions
 
     @property
     def sizes(self) -> Optional[Union[int, Tuple[int, ...]]]:

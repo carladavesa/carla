@@ -105,7 +105,6 @@ class Agent(
         default_initial_value: Optional[
             Union["ConstantExpression", "ListExpression", "SetExpression"]
         ] = None,
-        undefined_positions: Optional[List[Tuple[int, ...]]] = None,
         **kwargs: "up.model.types.Type",
     ) -> "up.model.fluent.Fluent":
         """Adds the given `public fluent` to the `problem`.
@@ -115,8 +114,6 @@ class Agent(
         :param typename: If only the `name` of the `fluent` is given, this is the `fluent's type` (passed to the `Fluent` constructor).
         :param default_initial_value: If provided, defines the default value taken in initial state by
                                       a state variable of this `fluent` that has no explicit value.
-        :param undefined_positions: If only the `name` is given, array positions excluded from
-                                    the fluent (passed to the `Fluent` constructor).
         :param kwargs: If only the `name` of the `fluent` is given, these are the `fluent's parameters` (passed to the `Fluent` constructor).
         :return: The `fluent` passed or constructed.
         """
@@ -124,7 +121,6 @@ class Agent(
             fluent_or_name,
             typename,
             default_initial_value=default_initial_value,
-            undefined_positions=undefined_positions,
             **kwargs,
         )
         self._public_fluents.append(fluent)
@@ -138,7 +134,6 @@ class Agent(
         default_initial_value: Optional[
             Union["ConstantExpression", "ListExpression", "SetExpression"]
         ] = None,
-        undefined_positions: Optional[List[Tuple[int, ...]]] = None,
         **kwargs: "up.model.types.Type",
     ) -> "up.model.fluent.Fluent":
         """Adds the given `private fluent` to the `problem`.
@@ -148,8 +143,6 @@ class Agent(
         :param typename: If only the `name` of the `fluent` is given, this is the `fluent's type` (passed to the `Fluent` constructor).
         :param default_initial_value: If provided, defines the default value taken in initial state by
                                       a state variable of this `fluent` that has no explicit value.
-        :param undefined_positions: If only the `name` is given, array positions excluded from
-                                    the fluent (passed to the `Fluent` constructor).
         :param kwargs: If only the `name` of the `fluent` is given, these are the `fluent's parameters` (passed to the `Fluent` constructor).
         :return: The `fluent` passed or constructed.
         """
@@ -157,7 +150,6 @@ class Agent(
             fluent_or_name,
             typename,
             default_initial_value=default_initial_value,
-            undefined_positions=undefined_positions,
             **kwargs,
         )
 

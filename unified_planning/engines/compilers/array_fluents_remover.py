@@ -603,8 +603,6 @@ class ArrayFluentsRemover(engines.engine.Engine, CompilerMixin):
                     f"{fluent.name}, which are fixed by the value of the whole array."
                 )
 
-        # TEMPORARY: until the models use None, also honour Fluent.undefined_positions
-        undefined |= set(fluent.undefined_positions or ())
         return undefined
 
     def _get_array_domain_and_type(self, fluent: Fluent) -> Tuple[List[int], Type]:
