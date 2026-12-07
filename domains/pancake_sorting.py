@@ -120,25 +120,24 @@ class PancakeSortingDomain(Domain):
         return stack
 
     def build_problem(self, instance: str | None = None) -> "Problem":
-        stack = self.get_instance(instance)
-        n = len(stack)
-        lower_bound = 0
-        upper_bound = n - 1
+        sizes = self.get_instance(instance)
+        n = len(sizes)
 
         problem = Problem("pancake_problem")
 
-        pancake = Fluent("pancake", ArrayType(n, IntType(lower_bound, upper_bound)))
-        problem.add_fluent(pancake, default_initial_value=lower_bound)
-        problem.set_initial_value(pancake, stack)
+        # Position 0 is the top, and the pancake of size k has value k
+        stack = Fluent("stack", ArrayType(n, IntType(1, n)))
+        problem.add_fluent(stack)
+        problem.set_initial_value(stack, [k + 1 for k in sizes])
 
         flip = InstantaneousAction("flip", f=IntType(1, n - 1))
         f = flip.parameter("f")
-        b = Variable("b", IntType(), lower_bound=0, upper_bound=f)
-        flip.add_effect(pancake[b], pancake[f - b], forall=[b])
+        i = Variable("i", IntType(), lower_bound=0, upper_bound=f)
+        flip.add_effect(stack[i], stack[f - i], forall=[i])
         problem.add_action(flip)
 
-        for i in range(n):
-            problem.add_goal(Equals(pancake[i], i))
+        for p in range(n):
+            problem.add_goal(Equals(stack[p], p + 1))
 
         costs = {flip: Int(1)}
         problem.add_quality_metric(MinimizeActionCosts(costs))
