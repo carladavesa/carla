@@ -84,21 +84,21 @@ class DumpTrucksDomain(Domain):
         problem.add_objects([l1, l2, t1, t2])
         problem.add_objects(packages)
 
-        loc_of_truck = Fluent('loc_of_truck', Location, t=Truck)      # where a truck is
-        pat = Fluent('pat', SetType(Package), l=Location)             # packages at a location
-        pin = Fluent('pin', SetType(Package), T=Truck)                # packages in a truck
+        truck_at = Fluent('truck_at', Location, t=Truck)                 # where a truck is
+        package_at = Fluent('package_at', SetType(Package), l=Location)  # packages at a location
+        package_in = Fluent('package_in', SetType(Package), t=Truck)     # packages in a truck
         connects = Fluent('connects', SetType(Location), l=Location)  # locations connected from a location
 
         em = problem.environment.expression_manager
 
-        problem.add_fluent(loc_of_truck, default_initial_value=l1)
-        problem.add_fluent(pat, default_initial_value=set())
-        problem.add_fluent(pin, default_initial_value=set())
+        problem.add_fluent(truck_at, default_initial_value=l1)
+        problem.add_fluent(package_at, default_initial_value=set())
+        problem.add_fluent(package_in, default_initial_value=set())
         problem.add_fluent(connects, default_initial_value=set())
 
-        problem.set_initial_value(loc_of_truck(t1), l1)
-        problem.set_initial_value(loc_of_truck(t2), l2)
-        problem.set_initial_value(pat(l1), {*packages})
+        problem.set_initial_value(truck_at(t1), l1)
+        problem.set_initial_value(truck_at(t2), l2)
+        problem.set_initial_value(package_at(l1), {*packages})
         problem.set_initial_value(connects(l1), {l2})
         problem.set_initial_value(connects(l2), {l1})
 
@@ -108,33 +108,33 @@ class DumpTrucksDomain(Domain):
         lfrom = move_truck.parameter('lfrom')
         lto = move_truck.parameter('lto')
         move_truck.add_precondition(SetMember(connects(lfrom), lto))
-        move_truck.add_precondition(Equals(loc_of_truck(t), lfrom))
-        move_truck.add_effect(loc_of_truck(t), lto)
+        move_truck.add_precondition(Equals(truck_at(t), lfrom))
+        move_truck.add_effect(truck_at(t), lto)
 
         load_truck = InstantaneousAction('load_truck', p=Package, t=Truck, l=Location)
         p = load_truck.parameter('p')
         t = load_truck.parameter('t')
         l = load_truck.parameter('l')
-        load_truck.add_precondition(Equals(l, loc_of_truck(t)))
-        load_truck.add_precondition(SetMember(pat(l), p))
-        load_truck.add_precondition(LT(SetCardinality(pin(t)), 6))
-        load_truck.add_effect(pat(l), SetRemove(pat(l), p))
-        load_truck.add_effect(pin(t), SetAdd(pin(t), p))
+        load_truck.add_precondition(Equals(l, truck_at(t)))
+        load_truck.add_precondition(SetMember(package_at(l), p))
+        load_truck.add_precondition(LT(SetCardinality(package_in(t)), 6))
+        load_truck.add_effect(package_at(l), SetRemove(package_at(l), p))
+        load_truck.add_effect(package_in(t), SetAdd(package_in(t), p))
 
         unload_truck = InstantaneousAction('unload_truck', t=Truck, l=Location)
         t = unload_truck.parameter('t')
         l = unload_truck.parameter('l')
-        unload_truck.add_precondition(Equals(l, loc_of_truck(t)))
-        unload_truck.add_effect(pat(l), SetUnion(pat(l), pin(t)))
-        unload_truck.add_effect(pin(t), set())
+        unload_truck.add_precondition(Equals(l, truck_at(t)))
+        unload_truck.add_effect(package_at(l), SetUnion(package_at(l), package_in(t)))
+        unload_truck.add_effect(package_in(t), set())
 
         problem.add_actions([move_truck, load_truck, unload_truck])
 
         # --- Goals ---
         problem.add_goal(
             And(
-                GT(SetCardinality(SetUnion(pin(t1), pin(t2))), 5),
-                LT(SetCardinality(pin(t1)), SetCardinality(pin(t2)))
+                GT(SetCardinality(SetUnion(package_in(t1), package_in(t2))), 5),
+                LT(SetCardinality(package_in(t1)), SetCardinality(package_in(t2)))
             )
         )
 
