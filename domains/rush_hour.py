@@ -40,7 +40,7 @@ class RushHourDomain(Domain):
     def list_instances(self) -> dict[str, dict]:
         return {k: {"grid": v} for k, v in self._instances.items()}
 
-    def get_instance(self, instance: Optional[str] = None) -> list[int]:
+    def get_instance(self, instance: Optional[str] = None) -> str:
         if instance and instance in self._instances:
             return self._instances[instance]
         raise ValueError(f"Instance '{instance}' not found!")
@@ -49,11 +49,6 @@ class RushHourDomain(Domain):
         instance_str = self.get_instance(instance)
 
         rows = columns = int(math.sqrt(len(instance_str)))
-        undefined = []
-        for i, char in enumerate(instance_str):
-            r, c = divmod(i, columns)
-            if char == 'x':
-                undefined.append((r, c))
         idx = instance_str.index('X')
         row_goal = idx // rows
         # --- Problem ---
@@ -64,25 +59,30 @@ class RushHourDomain(Domain):
         X_obj = Object('X', Vehicle)
         problem.add_objects([none, X_obj])
 
-        occupied = Fluent('occupied', ArrayType(rows, ArrayType(columns, Vehicle)), undefined_positions=undefined)
+        occupied = Fluent('occupied', ArrayType(rows, ArrayType(columns, Vehicle)))
         is_car = Fluent('is_car', v=Vehicle)
         is_truck = Fluent('is_truck', v=Vehicle)
-        problem.add_fluent(occupied, default_initial_value=none)
+        problem.add_fluent(occupied)
         problem.add_fluent(is_car, default_initial_value=False)
         problem.add_fluent(is_truck, default_initial_value=False)
         problem.set_initial_value(is_car(X_obj), True)
 
-        for i, char in enumerate(instance_str):
-            r, c = divmod(i, columns)
-            if char == 'o':
-                problem.set_initial_value(occupied[r][c], none)
-            elif char != 'x':
+        for char in instance_str:
+            if char not in 'ox' and not problem.has_object(char):
                 obj = Object(char, Vehicle)
-                if not problem.has_object(char):
-                    problem.add_object(obj)
-                    problem.set_initial_value(is_car(obj), instance_str.count(char) == 2)
-                    problem.set_initial_value(is_truck(obj), instance_str.count(char) == 3)
-                problem.set_initial_value(occupied[r][c], problem.object(char))
+                problem.add_object(obj)
+                problem.set_initial_value(is_car(obj), instance_str.count(char) == 2)
+                problem.set_initial_value(is_truck(obj), instance_str.count(char) == 3)
+
+        # A wall ('x') is an undefined position
+        def cell(char):
+            if char == 'x':
+                return None
+            return none if char == 'o' else problem.object(char)
+
+        problem.set_initial_value(occupied, [
+            [cell(instance_str[r * columns + c]) for c in range(columns)] for r in range(rows)
+        ])
 
         # --- Actions ---
         move_car_right = InstantaneousAction('move_car_right', v=Vehicle, r=IntType(0, rows - 1), c=IntType(0, columns - 1))

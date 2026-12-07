@@ -20,7 +20,7 @@ from unified_planning.model.mixins import (
     FluentsSetMixin,
 )
 from typing import Optional, List, Union, Iterable, Tuple
-from unified_planning.model.expression import ConstantExpression
+from unified_planning.model.expression import ConstantExpression, ListExpression, SetExpression
 from unified_planning.exceptions import UPUsageError
 
 
@@ -102,7 +102,9 @@ class Agent(
         fluent_or_name: Union["up.model.fluent.Fluent", str],
         typename: Optional["up.model.types.Type"] = None,
         *,
-        default_initial_value: Optional["ConstantExpression"] = None,
+        default_initial_value: Optional[
+            Union["ConstantExpression", "ListExpression", "SetExpression"]
+        ] = None,
         undefined_positions: Optional[List[Tuple[int, ...]]] = None,
         **kwargs: "up.model.types.Type",
     ) -> "up.model.fluent.Fluent":
@@ -133,7 +135,9 @@ class Agent(
         fluent_or_name: Union["up.model.fluent.Fluent", str],
         typename: Optional["up.model.types.Type"] = None,
         *,
-        default_initial_value: Optional["ConstantExpression"] = None,
+        default_initial_value: Optional[
+            Union["ConstantExpression", "ListExpression", "SetExpression"]
+        ] = None,
         undefined_positions: Optional[List[Tuple[int, ...]]] = None,
         **kwargs: "up.model.types.Type",
     ) -> "up.model.fluent.Fluent":

@@ -16,7 +16,7 @@
 from warnings import warn
 import unified_planning as up
 from unified_planning.environment import get_environment
-from unified_planning.model.expression import ConstantExpression
+from unified_planning.model.expression import ConstantExpression, ListExpression, SetExpression
 from unified_planning.model.mixins.name_index import NameIndex
 from unified_planning.model.types import _ArrayType
 from unified_planning.exceptions import (
@@ -105,7 +105,9 @@ class FluentsSetMixin:
         fluent_or_name: Union["up.model.fluent.Fluent", str],
         typename: Optional["up.model.types.Type"] = None,
         *,
-        default_initial_value: Optional["ConstantExpression"] = None,
+        default_initial_value: Optional[
+            Union["ConstantExpression", "ListExpression", "SetExpression"]
+        ] = None,
         undefined_positions: Optional[List[Tuple[int, ...]]] = None,
         **kwargs: "up.model.types.Type",
     ) -> "up.model.fluent.Fluent":

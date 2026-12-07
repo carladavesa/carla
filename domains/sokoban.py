@@ -130,8 +130,11 @@ class SokobanDomain(Domain):
         pattern_by_symbol = {'P': P, 'B': B}
         problem.add_objects([P, B])
 
-        grid = Fluent('grid', ArrayType(rows, ArrayType(columns, BoolType())), p=Pattern, undefined_positions=undefined_positions)
-        problem.add_fluent(grid, default_initial_value=False)
+        grid = Fluent('grid', ArrayType(rows, ArrayType(columns, BoolType())), p=Pattern)
+        undefined = set(undefined_positions)
+        problem.add_fluent(grid, default_initial_value=[
+            [None if (r, c) in undefined else False for c in range(columns)] for r in range(rows)
+        ])
         for (r, c), v in initial_state.items():
             problem.set_initial_value(grid(pattern_by_symbol[v])[r][c], True)
 

@@ -104,9 +104,11 @@ class PuzznicDomain(Domain):
         symbols = ['B', 'Y', 'G', 'R', 'L', 'O', 'V', 'P', 'C']
         pattern_by_symbol = {s: Object(s, Pattern) for s in symbols}
 
-        patterned = Fluent('patterned', ArrayType(rows, ArrayType(columns)),
-                           p=Pattern, undefined_positions=undefined)
-        problem.add_fluent(patterned, default_initial_value=False)
+        patterned = Fluent('patterned', ArrayType(rows, ArrayType(columns)), p=Pattern)
+        undefined = set(undefined)
+        problem.add_fluent(patterned, default_initial_value=[
+            [None if (r, c) in undefined else False for c in range(columns)] for r in range(rows)
+        ])
 
         for (r, c), p in initial_state.items():
             pattern_obj = pattern_by_symbol[p]
