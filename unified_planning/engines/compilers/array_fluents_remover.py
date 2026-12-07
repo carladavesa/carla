@@ -75,6 +75,7 @@ class ArrayFluentsRemover(engines.engine.Engine, CompilerMixin):
         CompilerMixin.__init__(self, CompilationKind.ARRAY_FLUENTS_REMOVING)
         self.mode = mode
         self.domains: Dict[str, List[Tuple[int, ...]]] = {}
+        self.undefined_positions: Dict[str, Set[Tuple[int, ...]]] = {}
         self._index_objects_cache: Dict[int, Object] = {}
 
     @property
@@ -216,10 +217,8 @@ class ArrayFluentsRemover(engines.engine.Engine, CompilerMixin):
                 f"Unsupported array expression in AFR: {node}"
             )
         array_type = base.type
-        # Resolve metadata from this problem: expression interning can reuse a
-        # fluent node from another problem with different undefined positions.
         undefined = (
-            set(old_problem.fluent(base.fluent().name).undefined_positions or ())
+            self.undefined_positions[base.fluent().name]
             if base.is_fluent_exp()
             else set()
         )
@@ -542,6 +541,72 @@ class ArrayFluentsRemover(engines.engine.Engine, CompilerMixin):
 
     # ==================== FLUENT TRANSFORMATION ====================
 
+    def _get_undefined_positions(
+        self, problem: Problem, fluent: Fluent
+    ) -> Set[Tuple[int, ...]]:
+        """
+        Returns the undefined positions of an array fluent, those holding None in its initial value.
+        They are fixed by the whole value of each state variable (explicit value or default value),
+        and must be the same for all of them. A position undefined in the default cannot be given a value.
+        """
+
+        def nones(value: FNode, prefix: Tuple[int, ...]) -> Set[Tuple[int, ...]]:
+            result = set()
+            for i, element in enumerate(value.array_constant_value()):
+                if element is None:
+                    result.add(prefix + (i,))
+                elif element.is_array_constant():
+                    result |= nones(element, prefix + (i,))
+            return result
+
+        # The same undefined positions in the whole value of every state variable
+        undefined: Optional[Set[Tuple[int, ...]]] = None
+        first = None
+        for f_exp in get_all_fluent_exp(problem, fluent):
+            value = problem.initial_value(f_exp)
+            current = (
+                nones(value, ())
+                if value is not None and value.is_array_constant()
+                else set()
+            )
+            if undefined is None:
+                undefined, first = current, f_exp
+            elif current != undefined:
+                raise UPProblemDefinitionError(
+                    f"All the state variables of the array fluent {fluent.name} must have "
+                    f"the same undefined positions in the initial state, but {first} and "
+                    f"{f_exp} do not."
+                )
+        undefined = undefined or set()
+
+        # A position undefined in the default cannot be given a value
+        default = problem.fluents_defaults.get(fluent)
+        if default is not None and not nones(default, ()) <= undefined:
+            raise UPProblemDefinitionError(
+                f"The initial value of {first} gives a value to a position that is "
+                f"undefined in the default initial value of {fluent.name}."
+            )
+
+        # An explicit value of a cell or a row cannot change them
+        for f, v in problem.explicit_initial_values.items():
+            if not f.is_array_access():
+                continue
+            base, indices = self._unpack_array_access(f)
+            if base.fluent() != fluent:
+                continue
+            prefix = tuple(indices)
+            inside = {pos for pos in undefined if pos[: len(prefix)] == prefix}
+            given = nones(v, prefix) if v.is_array_constant() else set()
+            if any(prefix[: len(pos)] == pos for pos in undefined) or given != inside:
+                raise UPProblemDefinitionError(
+                    f"The initial value {f} := {v} changes the undefined positions of "
+                    f"{fluent.name}, which are fixed by the value of the whole array."
+                )
+
+        # TEMPORARY: until the models use None, also honour Fluent.undefined_positions
+        undefined |= set(fluent.undefined_positions or ())
+        return undefined
+
     def _get_array_domain_and_type(self, fluent: Fluent) -> Tuple[List[int], Type]:
         """Extract domain and element type from array fluent."""
         current_type = fluent.type
@@ -558,17 +623,12 @@ class ArrayFluentsRemover(engines.engine.Engine, CompilerMixin):
         all_positions = list(product(*domain_ranges))
 
         # Filter out undefined positions
-        if fluent.undefined_positions is not None:
-            valid_positions = [
-                pos
-                for pos in all_positions
-                if not any(
-                    pos[: len(hole)] == hole for hole in fluent.undefined_positions
-                )
-            ]
-        else:
-            valid_positions = all_positions
-
+        undefined = self.undefined_positions[fluent.name]
+        valid_positions = [
+            pos
+            for pos in all_positions
+            if not any(pos[: len(hole)] == hole for hole in undefined)
+        ]
         self.domains[fluent.name] = valid_positions
         return dimensions, current_type
 
@@ -651,26 +711,31 @@ class ArrayFluentsRemover(engines.engine.Engine, CompilerMixin):
         new_fluent = Fluent(
             fluent.name, element_type, new_signature, fluent.environment
         )
-        # The default is a whole array. If it holds the same value at every position, that value is the default
-        # of the new fluent. Otherwise, every state variable gets the default array as its initial value,
-        # before the explicit ones.
-        default_values = set()
+        # The default is a whole array, used by the state variables with no explicit value. If it holds the same
+        # value at every position, that value is the default of the new fluent. Otherwise, each of those state
+        # variables gets the default array as its initial value.
+        uses_default = []
         if default_value is not None:
-            default_values = {
-                self._get_element_value(default_value, pos)
-                for pos in self.domains[fluent.name]
-            }
+            uses_default = [
+                f_exp
+                for f_exp in get_all_fluent_exp(problem, fluent)
+                if f_exp not in problem.explicit_initial_values
+            ]
+        default_values = {
+            self._get_element_value(default_value, pos)
+            for pos in self.domains[fluent.name]
+            if uses_default
+        }
         if len(default_values) == 1:
             (element_default,) = default_values
             new_problem.add_fluent(new_fluent, default_initial_value=element_default)
         else:
             new_problem.add_fluent(new_fluent)
-            if default_value is not None:
-                for f_exp in get_all_fluent_exp(problem, fluent):
-                    for nf, nv in self._get_new_fluent_value(
-                            new_problem, new_fluent, f_exp, default_value
-                    ).items():
-                        new_problem.set_initial_value(nf, nv)
+            for f_exp in uses_default:
+                for nf, nv in self._get_new_fluent_value(
+                    new_problem, new_fluent, f_exp, default_value
+                ).items():
+                    new_problem.set_initial_value(nf, nv)
 
         # Set initial values
         for f, v in problem.explicit_initial_values.items():
@@ -692,6 +757,9 @@ class ArrayFluentsRemover(engines.engine.Engine, CompilerMixin):
             default_value = problem.fluents_defaults.get(fluent)
 
             if fluent.type.is_array_type():
+                self.undefined_positions[fluent.name] = self._get_undefined_positions(
+                    problem, fluent
+                )
                 self._add_array_as_indexed_fluent(
                     problem, new_problem, fluent, default_value, index_ut
                 )
@@ -767,6 +835,7 @@ class ArrayFluentsRemover(engines.engine.Engine, CompilerMixin):
         """Main compilation method."""
         assert isinstance(problem, Problem)
         self.domains.clear()
+        self.undefined_positions.clear()
         self._index_objects_cache.clear()
 
         # Create new problem
