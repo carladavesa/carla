@@ -19,8 +19,12 @@ from unified_planning.environment import get_environment
 from unified_planning.model.expression import ConstantExpression
 from unified_planning.model.mixins.name_index import NameIndex
 from unified_planning.model.types import _ArrayType
-from unified_planning.exceptions import UPProblemDefinitionError, UPValueError
-from typing import Optional, List, Dict, Union, Iterable, Set, Tuple
+from unified_planning.exceptions import (
+    UPProblemDefinitionError,
+    UPTypeError,
+    UPValueError,
+)
+from typing import Any, Optional, List, Dict, Union, Iterable, Set, Tuple
 
 
 class FluentsSetMixin:
@@ -113,9 +117,8 @@ class FluentsSetMixin:
         :param typename: If only the `name` of the `fluent` is given, this is the `fluent's type` (passed to the `Fluent` constructor).
         :param default_initial_value: If provided, defines the default value taken in initial state by
                                       a state variable of this `fluent` that has no explicit value.
-                                      For array fluents, the default is applied to every position of the
-                                      array; positions listed in `undefined_positions` are excluded, as
-                                      they are removed during compilation.
+                                      For array fluents, the default is either a whole array or a single element,
+                                      which is copied to every position of the array.
         :param undefined_positions: If only the `name` is given, array positions excluded from
                                     the fluent (passed to the `Fluent` constructor).
         :param kwargs: If only the `name` of the `fluent` is given, these are the `fluent's parameters` (passed to the `Fluent` constructor).
@@ -159,27 +162,17 @@ class FluentsSetMixin:
         self._fluents.append(fluent)
         self._fluents_index.note_appended(self._fluents)
         if not default_initial_value is None:
-            assert not (isinstance(default_initial_value, list)), (
-                "The default initial value must be a single element, not a list: it is applied to "
-                "every position of the array, so it must match the type of the deepest elements."
-            )
             if fluent.type.is_set_type():
                 assert (
-                    default_initial_value
-                    == self.environment.expression_manager.EMPTY_SET()
-                    or isinstance(default_initial_value, (set, Set))
+                        default_initial_value
+                        == self.environment.expression_manager.EMPTY_SET()
+                        or isinstance(default_initial_value, (set, Set))
                 ), f"The default initial value must be a set type."
-            (v_exp,) = self.environment.expression_manager.auto_promote(
-                default_initial_value
-            )
             if fluent.type.is_array_type():
-                this_fluent = fluent.type
-                while this_fluent.is_array_type():
-                    assert isinstance(this_fluent, _ArrayType)
-                    this_fluent = this_fluent.elements_type
-                assert this_fluent.is_compatible(v_exp.type), (
-                    f"Default initial value: {default_initial_value} does not match the type of the deepest elements "
-                    f"in the array structure."
+                v_exp = self._array_default(fluent, default_initial_value)
+            else:
+                (v_exp,) = self.environment.expression_manager.auto_promote(
+                    default_initial_value
                 )
             self._fluents_defaults[fluent] = v_exp
         elif fluent.type in self._initial_defaults:
@@ -191,6 +184,34 @@ class FluentsSetMixin:
                 self._add_user_type_method(param.type)
 
         return fluent
+
+    def _array_default(
+        self, fluent: "up.model.fluent.Fluent", value: Any
+    ) -> "up.model.fnode.FNode":
+        """
+        Returns the default initial value of an array fluent as a whole array. The value is either a whole array
+        or a single element, which is copied to every position.
+        """
+        em = self.environment.expression_manager
+        if isinstance(value, list):
+            v_exp = em.Array(value)
+        else:
+            (v_exp,) = em.auto_promote(value)
+            if not v_exp.type.is_array_type():
+
+                def replicate(t):
+                    if t.is_array_type():
+                        assert isinstance(t, _ArrayType)
+                        return [replicate(t.elements_type) for _ in range(t.size)]
+                    return v_exp
+
+                v_exp = em.Array(replicate(fluent.type))
+        if not fluent.type.is_compatible(v_exp.type):
+            raise UPTypeError(
+                f"Default initial value {value} is not compatible with the type of "
+                f"{fluent.name}, {fluent.type}."
+            )
+        return v_exp
 
     def _remove_fluent(self, fluent: "up.model.fluent.Fluent"):
         """

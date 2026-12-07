@@ -22,8 +22,7 @@ from unified_planning.exceptions import (
 )
 from unified_planning.model.fluent import get_all_fluent_exp
 from unified_planning.model.mixins import ObjectsSetMixin, FluentsSetMixin
-from unified_planning.model.types import _ArrayType, domain_size
-
+from unified_planning.model.types import domain_size
 
 class InitialStateMixin:
     """A Problem mixin that allows setting and infering the value of fluents in the initial state."""
@@ -83,15 +82,6 @@ class InitialStateMixin:
             raise UPTypeError("Initial value assignment has not compatible types!")
         self._initial_value[fluent_exp] = value_exp
 
-    def create_multidimensional_array(self, dimensions, elements_default):
-        # Crear un array multidimensional usando recursión
-        if len(dimensions) == 1:
-            return [elements_default] * dimensions[0]
-        return [
-            self.create_multidimensional_array(dimensions[1:], elements_default)
-            for _ in range(dimensions[0])
-        ]
-
     def initial_value(
         self, fluent: Union["up.model.fnode.FNode", "up.model.fluent.Fluent"]
     ) -> Optional["up.model.fnode.FNode"]:
@@ -110,25 +100,7 @@ class InitialStateMixin:
         if fluent_exp in self._initial_value:
             return self._initial_value[fluent_exp]
         elif fluent_exp.fluent() in self._fluent_set.fluents_defaults:
-            if fluent.type.is_array_type():
-                elements_default = self._fluent_set.fluents_defaults[
-                    fluent_exp.fluent()
-                ]
-                this_fluent = fluent.type
-                dimensions = []
-                while this_fluent.is_array_type():
-                    assert isinstance(this_fluent, _ArrayType)
-                    dimensions.append(this_fluent.size)
-                    this_fluent = this_fluent.elements_type
-                new_default = self.create_multidimensional_array(
-                    dimensions, elements_default
-                )
-                (new_expression,) = self._env.expression_manager.auto_promote(
-                    [new_default]
-                )
-                return new_expression
-            else:
-                return self._fluent_set.fluents_defaults[fluent_exp.fluent()]
+            return self._fluent_set.fluents_defaults[fluent_exp.fluent()]
         elif fluent_exp.fluent().type.is_derived_bool_type():
             return self._env.expression_manager.FALSE()
         else:

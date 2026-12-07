@@ -37,6 +37,7 @@ from unified_planning.model import (
 )
 from unified_planning.model.problem_kind_versioning import LATEST_PROBLEM_KIND_VERSION
 from unified_planning.model.types import _ArrayType
+from unified_planning.model.fluent import get_all_fluent_exp
 from unified_planning.engines.compilers.utils import (
     replace_action,
     updated_minimize_action_costs,
@@ -650,7 +651,26 @@ class ArrayFluentsRemover(engines.engine.Engine, CompilerMixin):
         new_fluent = Fluent(
             fluent.name, element_type, new_signature, fluent.environment
         )
-        new_problem.add_fluent(new_fluent, default_initial_value=default_value)
+        # The default is a whole array. If it holds the same value at every position, that value is the default
+        # of the new fluent. Otherwise, every state variable gets the default array as its initial value,
+        # before the explicit ones.
+        default_values = set()
+        if default_value is not None:
+            default_values = {
+                self._get_element_value(default_value, pos)
+                for pos in self.domains[fluent.name]
+            }
+        if len(default_values) == 1:
+            (element_default,) = default_values
+            new_problem.add_fluent(new_fluent, default_initial_value=element_default)
+        else:
+            new_problem.add_fluent(new_fluent)
+            if default_value is not None:
+                for f_exp in get_all_fluent_exp(problem, fluent):
+                    for nf, nv in self._get_new_fluent_value(
+                            new_problem, new_fluent, f_exp, default_value
+                    ).items():
+                        new_problem.set_initial_value(nf, nv)
 
         # Set initial values
         for f, v in problem.explicit_initial_values.items():
