@@ -926,10 +926,12 @@ class ExpressionManager(object):
         :param value: The list that must be promoted to ``FNode``.
         :return: The ``FNode`` containing the given ``list`` as his payload.
         """
-        # convert the list to tuple to resolve the hash problem
-        adapted_value = tuple(self.auto_promote(value))
         if not isinstance(value, List):
             raise UPTypeError("Expecting List, got %s" % type(value))
+        # None marks an undefined position. Convert to tuple to make it hashable
+        adapted_value = tuple(
+            None if e is None else self.auto_promote([e])[0] for e in value
+        )
         return self.create_node(
             node_type=OperatorKind.ARRAY_CONSTANT, args=tuple(), payload=adapted_value
         )

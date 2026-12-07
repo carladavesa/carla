@@ -308,7 +308,12 @@ class TypeChecker(walkers.dag.DagWalker):
         size = len(expression.array_constant_value())
         all_types = []
         for e in expression.array_constant_value():
-            all_types.append(e.type)
+            if e is not None:
+                all_types.append(e.type)
+        if size > 0 and not all_types:
+            raise UPTypeError(
+                "Cannot infer the element type of an array whose positions are all undefined (None)."
+            )
         elements_type = combine_types(all_types, self.environment.type_manager)
         return self.environment.type_manager.ArrayType(size, elements_type)
 
