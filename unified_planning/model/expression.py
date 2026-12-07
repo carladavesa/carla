@@ -923,17 +923,36 @@ class ExpressionManager(object):
     def Array(self, value: List) -> "up.model.fnode.FNode":
         """
         Return an ``list`` constant.
-        :param value: The list that must be promoted to ``FNode``.
+        :param value: The list that must be promoted to ``FNode``. Its elements cannot be ``None``:
+        undefined positions are only allowed in the initial value of an array fluent, given with
+        ``set_initial_value`` or ``default_initial_value``.
         :return: The ``FNode`` containing the given ``list`` as his payload.
+        """
+        return self._array(value, allow_undefined=False)
+
+    def _array(self, value: List, allow_undefined: bool) -> "up.model.fnode.FNode":
+        """
+        Builds an array constant. If ``allow_undefined`` is ``True``, a ``None`` element marks an undefined position;
+        this is only used for initial values.
         """
         if not isinstance(value, List):
             raise UPTypeError("Expecting List, got %s" % type(value))
-        # None marks an undefined position. Convert to tuple to make it hashable
-        adapted_value = tuple(
-            None if e is None else self.auto_promote([e])[0] for e in value
-        )
+        elements: List[Optional["up.model.fnode.FNode"]] = []
+        for e in value:
+            if e is None:
+                if not allow_undefined:
+                    raise UPExpressionDefinitionError(
+                        "Undefined positions (None) are only allowed in the initial value "
+                        "of an array fluent, given with set_initial_value or "
+                        "default_initial_value."
+                    )
+                elements.append(None)
+            elif isinstance(e, List):
+                elements.append(self._array(e, allow_undefined))
+            else:
+                elements.append(self.auto_promote([e])[0])
         return self.create_node(
-            node_type=OperatorKind.ARRAY_CONSTANT, args=tuple(), payload=adapted_value
+            node_type=OperatorKind.ARRAY_CONSTANT, args=tuple(), payload=tuple(elements)
         )
 
     def Set(self, value: Set) -> "up.model.fnode.FNode":

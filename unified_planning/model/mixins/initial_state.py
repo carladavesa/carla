@@ -57,8 +57,17 @@ class InitialStateMixin:
         :param fluent: The grounded `Fluent` of which the initial value must be set.
         :param value: The `value` assigned in the initial state to the given `fluent`.
         """
+        if (
+                value is None
+                and isinstance(fluent, up.model.fnode.FNode)
+                and fluent.is_array_access()
+        ):
+            raise UPExpressionDefinitionError(
+                "The initial value cannot be None. Undefined positions of an array "
+                "fluent are given as None inside a list, as the value of the array."
+            )
         if fluent.type.is_array_type() and isinstance(value, list):
-            value = self._env.expression_manager.Array(value)
+            value = self._env.expression_manager._array(value, allow_undefined=True)
         fluent_exp, value_exp = self._env.expression_manager.auto_promote(fluent, value)
         assert fluent_exp.is_fluent_exp() or fluent_exp.is_array_access(), (
             "fluent field must be a fluent or an array access"

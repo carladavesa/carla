@@ -113,7 +113,9 @@ class IdentityDagWalker(walkers.dag.DagWalker):
     def walk_array_constant(
         self, expression: FNode, args: List[FNode], **kwargs
     ) -> FNode:
-        return self.manager.Array(expression.array_constant_value())
+        return self.manager._array(
+            expression.array_constant_value(), allow_undefined=True
+        )
 
     def walk_array_access(
         self, expression: FNode, args: List[FNode], **kwargs

@@ -194,7 +194,7 @@ class FluentsSetMixin:
         """
         em = self.environment.expression_manager
         if isinstance(value, list):
-            v_exp = em.Array(value)
+            v_exp = em._array(value, allow_undefined=True)
         else:
             (v_exp,) = em.auto_promote(value)
             if not v_exp.type.is_array_type():
