@@ -216,3 +216,23 @@ class TestArrayUndefinedPositions(unittest_TestCase):
         self.assertTrue(self.em.SetAdd(self.em.EMPTY_SET(), x).is_set_add())
         self.assertEqual(self.em.SetAdd(self.em.EMPTY_SET(), x).type, SetType(T))
         self.assertEqual(self.em.SetAdd(self.em.EMPTY_SET(), o), self.em.Set({o}))
+
+    def test_type_checking(self):
+        a = Fluent("a", ArrayType(3, IntType(0, 5)))
+        b = Fluent("b", BoolType())
+        T, U = UserType("T"), UserType("U")
+        o, u = Object("o", T), Object("u", U)
+        action = InstantaneousAction("act", r=IntType(0, 2))
+        r = action.parameter("r")
+        # The index of an array access must be an integer
+        self.assertEqual(a[r].type, IntType(0, 5))
+        with self.assertRaises(UPTypeError):
+            _ = a[b].type
+        # Arrays compared with Equals must have the same size
+        self.assertEqual(Equals(a, [1, 2, 3]).type, BoolType())
+        with self.assertRaises(UPTypeError):
+            _ = Equals(a, [1, 2]).type
+        # The elements of an array constant must have a common type
+        for elements in ([o, 1], [True, o], [o, u], [[1, 2, 3], [1, 2]]):
+            with self.assertRaises(UPTypeError):
+                _ = self.em.Array(elements).type

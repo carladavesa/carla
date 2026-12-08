@@ -71,14 +71,15 @@ def combine_types(
         all_types = []
         size = x.size
         for t in types:
-            assert isinstance(t, _ArrayType)
-            assert t.size == size
+            if not isinstance(t, _ArrayType) or t.size != size:
+                raise UPTypeError(f"Cannot infer a common element type for {types}.")
             all_types.append(t.elements_type)
         return type_manager.ArrayType(size, combine_types(all_types, type_manager))
     elif x.is_user_type():
         global_user_type = x
         for t in types:
-            assert t.is_user_type()
+            if not t.is_user_type():
+                raise UPTypeError(f"Cannot infer a common element type for {types}.")
             if t == global_user_type or global_user_type.is_compatible(t):
                 pass
             elif t.is_compatible(global_user_type):
@@ -89,7 +90,10 @@ def combine_types(
                 g_ancestors = set(g.ancestors)
                 t_ancestors = set(t.ancestors)
                 common_types = list(g_ancestors.intersection(t_ancestors))
-                assert len(common_types) > 0
+                if not common_types:
+                    raise UPTypeError(
+                        f"Cannot infer a common element type for {types}."
+                    )
                 global_user_type = common_types[0]
                 for ct in common_types:
                     if len(str(ct)) > len(str(global_user_type)):
@@ -97,7 +101,8 @@ def combine_types(
         return global_user_type
     elif x.is_bool_type():
         for t in types:
-            assert t.is_bool_type()
+            if not t.is_bool_type():
+                raise UPTypeError(f"Cannot infer a common element type for {types}.")
         return BOOL
     raise UPTypeError(f"Cannot infer a common element type for {types}.")
 
@@ -530,6 +535,8 @@ class TypeChecker(walkers.dag.DagWalker):
                 assert isinstance(t, _ArrayType)
                 if not isinstance(x, _ArrayType) or x.elements_type.is_bool_type():
                     return None
+                if t.size != x.size:
+                    return None
                 if not t.is_compatible(x) and not x.is_compatible(t):
                     return self.walk_equals(
                         expression, args=[t.elements_type, x.elements_type]
@@ -554,9 +561,11 @@ class TypeChecker(walkers.dag.DagWalker):
         expression: FNode,
         args: List["unified_planning.model.types.Type"],
     ) -> Optional["unified_planning.model.types.Type"]:
-        array_type = args[0]
+        array_type, index_type = args
         assert expression.is_array_access()
         assert isinstance(array_type, _ArrayType)
+        if index_type is None or not index_type.is_int_type():
+            return None
         return array_type.elements_type
 
     @walkers.handles(OperatorKind.SET_MEMBER)
