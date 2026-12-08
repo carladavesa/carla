@@ -505,6 +505,16 @@ def Dot(
     """
     return get_environment().expression_manager.Dot(agent, fluent_exp)
 
+def ArrayAccess(array_expr: Expression, index: Expression) -> FNode:
+    """
+    Creates an expression of the form:
+        ``array_expr[index]``.
+
+    :param array_expr: The array expression (can be a fluent returning an array or an array constant).
+    :param index: The index expression.
+    :return: The created ``ArrayAccess`` expression.
+    """
+    return get_environment().expression_manager.ArrayAccess(array_expr, index)
 
 def SetMember(set_expr: SetExpression, element: Expression) -> FNode:
     """
