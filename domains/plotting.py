@@ -273,8 +273,8 @@ class PlottingDomain(Domain):
         problem.add_actions([shoot_partial_row, shoot_column, shoot_row_and_column, shoot_only_full_row])
 
         # --- Goals ---
-        rb = [Not(Equals(blocks[i][j], null)) for i in range(rows) for j in range(columns)]
-        problem.add_goal(LE(Count(rb), remaining_blocks))
+        has_block = [Not(Equals(blocks[i][j], null)) for i in range(rows) for j in range(columns)]
+        problem.add_goal(LE(Count(has_block), remaining_blocks))
 
         # --- Costs ---
         costs: Dict[Action, Expression] = {
