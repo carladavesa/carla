@@ -131,7 +131,6 @@ class SokobanDomain(Domain):
         problem.add_objects([player, box])
 
         grid = Fluent('grid', ArrayType(rows, ArrayType(columns, BoolType())), p=Pattern)
-        undefined = set(forbidden)
         problem.add_fluent(grid, default_initial_value=[
             [None if (r, c) in forbidden else False for c in range(columns)] for r in range(rows)
         ])
