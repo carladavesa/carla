@@ -1,5 +1,5 @@
 (define (domain strips-sliding-tile)
-    (:requirements :strips)
+    (:requirements :strips :action-costs)
     (:predicates
         (tile ?x) (position ?x)
         (at ?t ?x ?y) (blank ?x ?y)
