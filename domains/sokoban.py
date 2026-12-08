@@ -37,7 +37,7 @@ class SokobanDomain(Domain):
             lines = f.readlines()
 
         matrix = [list(line.rstrip('\n')) for line in lines]
-        initial_state = {}
+        occupied = {}
         defined_positions = []
         goal_positions = []
 
@@ -84,23 +84,23 @@ class SokobanDomain(Domain):
                         and row_limits[ri][0] <= ci <= row_limits[ri][1]):
                     defined_positions.append((ri, ci))
                     if cell == '@':
-                        initial_state[(ri, ci)] = 'P'
+                        occupied[(ri, ci)] = 'P'
                     elif cell == '$':
-                        initial_state[(ri, ci)] = 'B'
+                        occupied[(ri, ci)] = 'B'
                     elif cell == '.':
                         goal_positions.append((ri, ci))
                     elif cell == '*':
                         goal_positions.append((ri, ci))
-                        initial_state[(ri, ci)] = 'B'
+                        occupied[(ri, ci)] = 'B'
 
         rows = max(x[0] for x in defined_positions) + 1
         columns = max(x[1] for x in defined_positions) + 1
         all_positions = {(r, c) for r in range(rows) for c in range(columns)}
-        undefined_positions = sorted(all_positions - set(defined_positions))
+        forbidden = sorted(all_positions - set(defined_positions))
 
         return {
-            'initial_state': initial_state,
-            'undefined_positions': undefined_positions,
+            'occupied': occupied,
+            'forbidden': forbidden,
             'goal_positions': goal_positions,
             'rows': rows,
             'columns': columns,
@@ -115,8 +115,8 @@ class SokobanDomain(Domain):
     def build_problem(self, instance: str | None = None) -> "Problem":
         data = self.get_instance(instance)
 
-        initial_state = data['initial_state']
-        undefined_positions = data['undefined_positions']
+        occupied = data['occupied']
+        forbidden = set(data['forbidden'])
         goal_positions = data['goal_positions']
         rows = data['rows']
         columns = data['columns']
@@ -127,16 +127,16 @@ class SokobanDomain(Domain):
         Pattern = UserType('Pattern')
         player = Object('player', Pattern)
         box = Object('box', Pattern)
-        pattern_by_symbol = {'P': player, 'B': box}
+        piece = {'P': player, 'B': box}
         problem.add_objects([player, box])
 
         grid = Fluent('grid', ArrayType(rows, ArrayType(columns, BoolType())), p=Pattern)
-        undefined = set(undefined_positions)
+        undefined = set(forbidden)
         problem.add_fluent(grid, default_initial_value=[
-            [None if (r, c) in undefined else False for c in range(columns)] for r in range(rows)
+            [None if (r, c) in forbidden else False for c in range(columns)] for r in range(rows)
         ])
-        for (r, c), v in initial_state.items():
-            problem.set_initial_value(grid(pattern_by_symbol[v])[r][c], True)
+        for (r, c), symbol in occupied.items():
+            problem.set_initial_value(grid(piece[symbol])[r][c], True)
 
         # --- Actions ---
         move_right = InstantaneousAction('move_right', r=IntType(0, rows - 1), c=IntType(0, columns - 1))
