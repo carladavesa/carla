@@ -31,6 +31,7 @@ from unified_planning.model import (
     Expression,
     FNode,
     InstantaneousAction,
+    Axiom,
 )
 from unified_planning.model.problem_kind_versioning import LATEST_PROBLEM_KIND_VERSION
 from unified_planning.model.types import _IntType, _SetType, _UserType
@@ -1420,6 +1421,17 @@ class SetFluentsRemover(engines.engine.Engine, CompilerMixin):
         for goal in problem.goals:
             new_goal = self._transform_expression(problem, new_problem, goal)
             new_problem.add_goal(new_goal)
+
+        # Transform axioms
+        for axiom in problem.axioms:
+            params = {p.name: p.type for p in axiom.parameters}
+            new_axiom = Axiom(get_fresh_name(new_problem, axiom.name), params, axiom.environment)
+            new_axiom.set_head(axiom.head.fluent)
+            for body in axiom.body:
+                new_axiom.add_body_condition(
+                    self._transform_expression(problem, new_problem, body)
+                )
+            new_problem.add_axiom(new_axiom)
 
         # Register cardinalities used in every action before generating updates.
         transformed_effects = [
