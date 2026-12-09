@@ -780,6 +780,9 @@ class Problem(  # type: ignore[misc]
             factory.update_problem_kind_action(action)
         if len(self.axioms) > 0:
             factory.kind.set_fluents_type("DERIVED_FLUENTS")
+        for axiom in self.axioms:
+            for c in axiom.preconditions:
+                factory.update_problem_kind_expression(c)
         if len(self._timed_effects) > 0:
             factory.kind.set_time("CONTINUOUS_TIME")
             factory.kind.set_time("TIMED_EFFECTS")
