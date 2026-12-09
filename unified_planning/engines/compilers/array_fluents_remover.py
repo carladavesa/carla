@@ -719,11 +719,14 @@ class ArrayFluentsRemover(engines.engine.Engine, CompilerMixin):
                 for f_exp in get_all_fluent_exp(problem, fluent)
                 if f_exp not in problem.explicit_initial_values
             ]
-        default_values = {
-            self._get_element_value(default_value, pos)
-            for pos in self.domains[fluent.name]
-            if uses_default
-        }
+        default_values = (
+            {
+                self._get_element_value(default_value, pos)
+                for pos in self.domains[fluent.name]
+            }
+            if default_value is not None
+            else set()
+        )
         if len(default_values) == 1:
             (element_default,) = default_values
             new_problem.add_fluent(new_fluent, default_initial_value=element_default)
