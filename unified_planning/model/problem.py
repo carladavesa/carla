@@ -1006,6 +1006,8 @@ class _KindFactory:
         value = e.value
         fluents_in_value = self.environment.free_vars_extractor.get(value)
         ops = self.operators_extractor.get(value)
+        if OperatorKind.COUNT in ops:
+            self.kind.set_conditions_kind("COUNTING")
         if e.is_conditional():
             self.update_problem_kind_expression(e.condition)
             self.kind.set_effects_kind("CONDITIONAL_EFFECTS")
