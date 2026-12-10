@@ -1790,8 +1790,13 @@ def guard_conflicting_assignments(
         assign1 = e1.is_assignment() and not is_set_update(e1)
         assign2 = e2.is_assignment() and not is_set_update(e2)
         if not (assign1 or assign2):
-            continue  # increments are summed, set additions and removals combine
-        if assign1 and assign2:
+            if not (is_set_update(e1) and is_set_update(e2)) or (
+                    e1.value.is_set_add() == e2.value.is_set_add()
+            ):
+                continue  # increments are summed, additions (or removals) on a set combine
+            # An addition and a removal on the same set conflict for the same element
+            different = em.Equals(e1.value.arg(1), e2.value.arg(1))
+        elif assign1 and assign2:
             if e1.value == e2.value:
                 continue
             if e1.value.is_constant() and e2.value.is_constant():
