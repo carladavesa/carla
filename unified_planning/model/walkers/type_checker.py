@@ -155,7 +155,7 @@ class TypeChecker(walkers.dag.DagWalker):
         lower = 0
         upper = 0
         for x in args:
-            if x is None or x != BOOL:
+            if x is None or x not in (BOOL, DERIVED_BOOL):
                 return None
             if x is True:
                 upper += 1

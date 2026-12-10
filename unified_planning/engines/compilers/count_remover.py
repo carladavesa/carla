@@ -29,7 +29,7 @@ from unified_planning.model import (
     ProblemKind,
     OperatorKind,
     FNode,
-    Effect,
+    Effect, Axiom,
 )
 from unified_planning.model.problem_kind_versioning import LATEST_PROBLEM_KIND_VERSION
 from unified_planning.model.expression import Expression
@@ -90,6 +90,7 @@ class CountRemover(engines.engine.Engine, CompilerMixin):
         supported_kind.set_fluents_type("INT_FLUENTS")
         supported_kind.set_fluents_type("REAL_FLUENTS")
         supported_kind.set_fluents_type("OBJECT_FLUENTS")
+        supported_kind.set_fluents_type("DERIVED_FLUENTS")
         supported_kind.set_conditions_kind("NEGATIVE_CONDITIONS")
         supported_kind.set_conditions_kind("DISJUNCTIVE_CONDITIONS")
         supported_kind.set_conditions_kind("EQUALITIES")
@@ -147,6 +148,16 @@ class CountRemover(engines.engine.Engine, CompilerMixin):
             new_kind.set_problem_type("GENERAL_NUMERIC_PLANNING")
             new_kind.set_effects_kind("CONDITIONAL_EFFECTS")
         return new_kind
+
+    def _check_no_derived_fluents(self, expression: FNode) -> None:
+        """With target 'int', a helper fluent follows its argument through the effects of the actions,
+        so the argument cannot contain derived fluents, which no effect changes."""
+        if expression.is_fluent_exp() and expression.fluent().type.is_derived_bool_type():
+            raise UPProblemDefinitionError(
+                f"With target 'int', the arguments of Count cannot contain derived fluents: {expression}"
+            )
+        for a in expression.args:
+            self._check_no_derived_fluents(a)
 
     def _check_count_argument(self, expression: FNode) -> None:
         """Validate that a Count argument does not contain quantifier variables.
@@ -510,6 +521,7 @@ class CountRemover(engines.engine.Engine, CompilerMixin):
         em = problem.environment.expression_manager
         for arg in count_expr.args:
             self._check_count_argument(arg)
+            self._check_no_derived_fluents(arg)
         sum_args = []
         for arg in count_expr.args:
             if arg.is_false():
@@ -945,6 +957,7 @@ class CountRemover(engines.engine.Engine, CompilerMixin):
             new_problem.clear_quality_metrics()
         new_problem.name = f"{self.name}_{problem.name}"
         new_problem.clear_goals()
+        new_problem.clear_axioms()
 
         # Select target-specific transformations
         transform_goal: Callable[[Problem, FNode], FNode]
@@ -971,6 +984,15 @@ class CountRemover(engines.engine.Engine, CompilerMixin):
         # Transform goals
         for goal in problem.goals:
             new_problem.add_goal(transform_goal(new_problem, goal))
+
+        # Transform axioms
+        for axiom in problem.axioms:
+            params = {p.name: p.type for p in axiom.parameters}
+            new_axiom = Axiom(get_fresh_name(new_problem, axiom.name), params, axiom.environment)
+            new_axiom.set_head(axiom.head.fluent)
+            for body in axiom.body:
+                new_axiom.add_body_condition(transform_goal(new_problem, body))
+            new_problem.add_axiom(new_axiom)
 
         # Finalize actions (add helper effects for 'int', no-op for 'bool')
         for new_action, old_action in temp_actions:
