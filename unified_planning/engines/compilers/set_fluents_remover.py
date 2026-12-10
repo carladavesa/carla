@@ -947,7 +947,13 @@ class SetFluentsRemover(engines.engine.Engine, CompilerMixin):
     ) -> Union[Effect, List[Effect], None]:
         """Transform one effect, dispatching to the proper set-operation handler."""
         if effect.value.is_set_add() or effect.value.is_set_remove():
-            return self._transform_add_remove_effect(old_problem, new_problem, effect)
+            if effect.value.arg(0) == effect.fluent:
+                return self._transform_add_remove_effect(old_problem, new_problem, effect)
+            # Adding to or removing from another set is a complete assignment
+            return self._transform_set_assignment_effect(old_problem, new_problem, effect)
+        elif effect.value.is_fluent_exp() and effect.value.type.is_set_type():
+            # Copying another set fluent is a complete assignment
+            return self._transform_set_assignment_effect(old_problem, new_problem, effect)
         elif effect.value.is_set_union():
             return self._transform_union_effect(old_problem, new_problem, effect)
         elif effect.value.is_set_intersect():
